@@ -21,7 +21,7 @@ typedef void (*fn_free_sized_t)(void *ptr, uint64_t sz);
 typedef int32_t (*fn_set_active_t)(void *core, uint64_t req_id, uint32_t active);
 typedef void (*fn_on_user_changed_t)(void *core, uint64_t user_id);
 typedef int32_t (*fn_http2_add_hdr_t)(int32_t req_id, const char *name, const char *value, int32_t mode);
-typedef int32_t (*fn_http2_create_req_t)(int32_t tmpl_id, int32_t method, const char *url, uint64_t content_len);
+typedef int32_t (*fn_http2_create_req_t)(int32_t tmpl_id, const char *method, const char *url, uint64_t content_len);
 
 /* DiscordDaemonCore fields (same on 12.40 and 13.20) */
 #define CORE_SELF_USER_ID 0xe8   /* u64 own Discord user id */
@@ -430,13 +430,14 @@ static int str_contains(const char *s, const char *needle) {
     return 0;
 }
 
-/* libdiscord.sprx GOT hook for sceHttp2CreateRequestWithURL: drop /science analytics
- * telemetry in raw_mode so PS5 SDK analytics payloads aren't posted on a user token. */
+/* libdiscord.sprx GOT hook for sceHttp2CreateRequestWithURL: redirect /science analytics
+ * telemetry to our local :8099 /api/noop endpoint in raw_mode so libdiscord gets a valid
+ * reqId and 200 OK (avoiding FW 11.xx crashes on -1) while zero telemetry reaches Discord. */
 __attribute__((visibility("default")))
-int32_t hook_http2_create_req(int32_t tmpl_id, int32_t method, const char *url, uint64_t content_len) {
+int32_t hook_http2_create_req(int32_t tmpl_id, const char *method, const char *url, uint64_t content_len) {
     if (g_ctx.raw_mode && url && str_contains(url, "/science")) {
         g_ctx.cnt_science_blocked++;
-        return -1;
+        url = "http://127.0.0.1:8099/api/noop";
     }
     return ((fn_http2_create_req_t)g_ctx.fn_http2_create_req)(tmpl_id, method, url, content_len);
 }

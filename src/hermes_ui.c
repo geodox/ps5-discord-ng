@@ -112,7 +112,7 @@ static const char PRELUDE_AC[] =
 "    if(!RN||!RN.MenuListItemPS)return;"
 "    if(RN.NativeModules)globalThis.__dngNM=RN.NativeModules;"
 "    var MLI=RN.MenuListItemPS,Picker=RN.Picker,PopupCTA=UI.PopupCTA;"
-"    var Q=['720p30','720p60','1080p30','1080p60'],API='http://127.0.0.1:8099/api/';"
+"    var Q=['720p30','720p60','1080p30','1080p60','720p30 (2.5M)'],API='http://127.0.0.1:8099/api/';"
 "    var PK=['topRight','topLeft','bottomRight','bottomLeft'],PL=['Top Right','Top Left','Bottom Right','Bottom Left'];"
 "    var defOv={supported:true,enabled:true,pos:'topRight',show_self:true,chat_toasts:true};"
 "    function useStatus(){"

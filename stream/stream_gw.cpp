@@ -236,6 +236,7 @@ static std::string presence_icon(const std::string &tid) {
 
 /* Stream start request & server-update handshake */
 static int g_want_stream = 0;
+static int g_stream_retry_cnt = 0;
 static int g_want_stop = 0;
 static int g_waiting_voice_claim = 0;
 static int g_use_bridge = 0;
@@ -591,7 +592,11 @@ static void *stream_session_thread(void *arg) {
     };
     ws_send_json(vws, ident);
 
+    uint16_t ws_close_code = 0;
+    int voice_ws_dropped = 0;
+    uint64_t live_start_ms = 0;
     while (!g_stream_stop.load() && !g_quit.load()) {
+        if (pumps_started && live_start_ms == 0) live_start_ms = now_ms();
         uint64_t t = now_ms();
         if (hb_interval > 0 && t - last_hb >= hb_interval) {
             json hb = {
@@ -645,6 +650,8 @@ static void *stream_session_thread(void *arg) {
         int rr = stream_ws_recv(vws, 100, &op_ws, &buf, &len, &close_code);
         if (rr < 0) {
             slog("[stream] Voice WS closed (code=%u)\n", (unsigned)close_code);
+            ws_close_code = close_code;
+            voice_ws_dropped = 1;
             break;
         }
         if (rr == 0) continue;
@@ -875,7 +882,20 @@ static void *stream_session_thread(void *arg) {
     stream_ws_close(vws);
 
     pthread_mutex_lock(&g_mtx);
-    if (g_st.state != STREAM_STATE_ERROR) g_st.state = STREAM_STATE_IDLE;
+    if (live_start_ms > 0 && now_ms() - live_start_ms >= 30000) g_stream_retry_cnt = 0;
+    int auto_reconn = (voice_ws_dropped && (pumps_started || cap_paused_for_game) &&
+                       !g_stream_stop.load() && !g_quit.load() &&
+                       g_st.in_voice && g_stream_retry_cnt < 5 &&
+                       (ws_close_code == 0 || ws_close_code == 1001 || ws_close_code == 1006 || ws_close_code == 4015));
+    if (auto_reconn) {
+        g_stream_retry_cnt++;
+        g_want_stream = 1;
+        g_st.state = STREAM_STATE_CONNECTING;
+        slog("[stream] Voice WS dropped (code=%u) — auto-reconnecting stream (%d/5)\n",
+             (unsigned)ws_close_code, g_stream_retry_cnt);
+    } else if (g_st.state != STREAM_STATE_ERROR) {
+        g_st.state = STREAM_STATE_IDLE;
+    }
     g_st.paused = 0;
     g_st.live_fps = 0;
     g_st.live_video_kbps = 0;
@@ -1693,6 +1713,7 @@ extern "C" int stream_gw_request_start(uint32_t width, uint32_t height, uint32_t
     g_req_cfg.audio_bps = 128000;
     g_want_stream = 1;
     g_want_stop = 0;
+    g_stream_retry_cnt = 0;
     pthread_mutex_unlock(&g_mtx);
     return 0;
 }
@@ -1700,6 +1721,7 @@ extern "C" int stream_gw_request_start(uint32_t width, uint32_t height, uint32_t
 extern "C" void stream_gw_request_stop(void) {
     pthread_mutex_lock(&g_mtx);
     g_want_stop = 1;
+    g_stream_retry_cnt = 0;
     g_stream_stop.store(1);
     if (g_st.state == STREAM_STATE_LIVE || g_st.state == STREAM_STATE_CONNECTING)
         g_st.state = STREAM_STATE_STOPPING;

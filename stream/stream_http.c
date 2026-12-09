@@ -73,6 +73,7 @@ static const char INDEX_HTML[] =
 "<div id='vcHint' style='display:none;margin-top:8px;font-size:12px;color:#f0b232'>Sign out and back in of your PS5 user, then press the PS button once to enable Join/Leave here.</div>"
 "</div>"
 "<select id='preset'>"
+"<option value='1280x720x30x2500000'>720p 30 fps (2.5 Mbps — Low / Wi-Fi)</option>"
 "<option value='1280x720x30x5000000' selected>720p 30 fps (5 Mbps — Recommended)</option>"
 "<option value='1280x720x60x8000000'>720p 60 fps (8 Mbps)</option>"
 "<option value='1920x1080x30x8000000'>1080p 30 fps (8 Mbps)</option>"
@@ -221,11 +222,12 @@ static void send_http(int fd, int code, const char *ctype, const char *body, siz
 }
 
 static int g_preset_idx = 3; /* default: 3 = 1080p60 */
-static const struct { uint32_t w, h, fps, bps; } G_PRESETS[4] = {
+static const struct { uint32_t w, h, fps, bps; } G_PRESETS[5] = {
     { 1280,  720, 30,  5000000 },
     { 1280,  720, 60,  8000000 },
     { 1920, 1080, 30,  8000000 },
     { 1920, 1080, 60, 10000000 },
+    { 1280,  720, 30,  2500000 },
 };
 
 static uint32_t parse_qparam(const char *path, const char *key, uint32_t def) {
@@ -277,6 +279,8 @@ static void handle_client(int cfd) {
 
     if (strcmp(method, "OPTIONS") == 0) {
         send_http(cfd, 204, "text/plain", "", 0);
+    } else if (strcmp(path, "/api/noop") == 0) {
+        send_http(cfd, 200, "application/json", "{}", 2);
     } else if (strcmp(path, "/") == 0 || strncmp(path, "/index", 6) == 0) {
         send_http(cfd, 200, "text/html; charset=utf-8", INDEX_HTML, sizeof(INDEX_HTML) - 1);
     } else if (strcmp(path, "/api/log") == 0) {
@@ -357,8 +361,8 @@ static void handle_client(int cfd) {
         }
     } else if (strncmp(path, "/api/preset", 11) == 0) {
         int p = (int)parse_qparam(path, "i", 99);
-        if (p == 99) p = (g_preset_idx + 1) & 3;
-        if (p >= 0 && p <= 3) g_preset_idx = p;
+        if (p == 99) p = (g_preset_idx + 1) % 5;
+        if (p >= 0 && p <= 4) g_preset_idx = p;
         slog("[http] POST %s -> preset=%d\n", path, g_preset_idx);
         char resp[64];
         int rlen = snprintf(resp, sizeof(resp), "{\"ok\":true,\"preset\":%d}", g_preset_idx);
