@@ -165,6 +165,7 @@ struct fw_profile {
     /* libdiscord.sprx */
     uint32_t ld_max_dave;
     uint32_t ld_gw_send;
+    uint32_t ld_gw_on_msg;
     uint32_t ld_gw_canary_ptr;
     uint32_t ld_ws_poll;
     uint32_t ld_ws_send_text;
@@ -200,7 +201,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB44B78u, .pd_log_ring = 0xB4D0C8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xb6,0x0e,0x93,0x00},
         .ld_max_dave      = 0x11A76Eu,
-        .ld_gw_send       = 0x101A40u, .ld_gw_canary_ptr = 0x8C1330u,
+        .ld_gw_send       = 0x101A40u, .ld_gw_on_msg = 0xFE4B0u, .ld_gw_canary_ptr = 0x8C1330u,
         .ld_ws_poll       = 0x161CB0u, .ld_ws_send_text  = 0x1616D0u,
         .ld_on_sc         = 0x14E850u, .ld_on_ssu        = 0x14EE20u,
         .ld_json_get      = 0x3449C0u, .ld_json_as_str   = 0x342C40u,
@@ -226,7 +227,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB48CC8u, .pd_log_ring = 0xB510C8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xeb,0x92,0x00},
         .ld_max_dave      = 0x11A76Eu,
-        .ld_gw_send       = 0x101A40u, .ld_gw_canary_ptr = 0x8C1330u,
+        .ld_gw_send       = 0x101A40u, .ld_gw_on_msg = 0xFE4B0u, .ld_gw_canary_ptr = 0x8C1330u,
         .ld_ws_poll       = 0x161CB0u, .ld_ws_send_text  = 0x1616D0u,
         .ld_on_sc         = 0x14E850u, .ld_on_ssu        = 0x14EE20u,
         .ld_json_get      = 0x3449C0u, .ld_json_as_str   = 0x342C40u,
@@ -252,7 +253,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB5CE98u, .pd_log_ring = 0xB64F28u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xe5,0x93,0x00},
         .ld_max_dave      = 0xC3A2Du,
-        .ld_gw_send       = 0xAC4B0u,  .ld_gw_canary_ptr = 0x95E278u,
+        .ld_gw_send       = 0xAC4B0u,  .ld_gw_on_msg = 0xA8330u, .ld_gw_canary_ptr = 0x95E278u,
         .ld_ws_poll       = 0x3AD670u, .ld_ws_send_text  = 0x3AD0A0u,
         .ld_on_sc         = 0xFD000u,  .ld_on_ssu        = 0xFD5D0u,
         .ld_json_get      = 0x388190u, .ld_json_as_str   = 0x386440u,
@@ -276,7 +277,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB5CE98u, .pd_log_ring = 0xB64F28u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xe5,0x93,0x00},
         .ld_max_dave      = 0xC3A2Du,
-        .ld_gw_send       = 0xAC4B0u,  .ld_gw_canary_ptr = 0x95E278u,
+        .ld_gw_send       = 0xAC4B0u,  .ld_gw_on_msg = 0xA8330u, .ld_gw_canary_ptr = 0x95E278u,
         .ld_ws_poll       = 0x3AD670u, .ld_ws_send_text  = 0x3AD0A0u,
         .ld_on_sc         = 0xFD000u,  .ld_on_ssu        = 0xFD5D0u,
         .ld_json_get      = 0x388190u, .ld_json_as_str   = 0x386440u,
@@ -300,7 +301,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB5CE98u, .pd_log_ring = 0xB64F28u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xe5,0x93,0x00},
         .ld_max_dave      = 0xC3A2Du,
-        .ld_gw_send       = 0xAC4B0u,  .ld_gw_canary_ptr = 0x95E278u,
+        .ld_gw_send       = 0xAC4B0u,  .ld_gw_on_msg = 0xA8330u, .ld_gw_canary_ptr = 0x95E278u,
         .ld_ws_poll       = 0x3AD670u, .ld_ws_send_text  = 0x3AD0A0u,
         .ld_on_sc         = 0xFD000u,  .ld_on_ssu        = 0xFD5D0u,
         .ld_json_get      = 0x388190u, .ld_json_as_str   = 0x386440u,
@@ -323,7 +324,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB5CEA8u, .pd_log_ring = 0xB64F28u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xe0,0x93,0x00},
         .ld_max_dave      = 0xC3A2Du,
-        .ld_gw_send       = 0xAC4B0u,  .ld_gw_canary_ptr = 0x95E278u,
+        .ld_gw_send       = 0xAC4B0u,  .ld_gw_on_msg = 0xA8330u, .ld_gw_canary_ptr = 0x95E278u,
         .ld_ws_poll       = 0x3AD670u, .ld_ws_send_text  = 0x3AD0A0u,
         .ld_on_sc         = 0xFD000u,  .ld_on_ssu        = 0xFD5D0u,
         .ld_json_get      = 0x388190u, .ld_json_as_str   = 0x386440u,
@@ -347,7 +348,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB5CEA8u, .pd_log_ring = 0xB64F28u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xe0,0x93,0x00},
         .ld_max_dave      = 0xC3A2Du,
-        .ld_gw_send       = 0xAC4B0u,  .ld_gw_canary_ptr = 0x95E278u,
+        .ld_gw_send       = 0xAC4B0u,  .ld_gw_on_msg = 0xA8330u, .ld_gw_canary_ptr = 0x95E278u,
         .ld_ws_poll       = 0x3AD670u, .ld_ws_send_text  = 0x3AD0A0u,
         .ld_on_sc         = 0xFD000u,  .ld_on_ssu        = 0xFD5D0u,
         .ld_json_get      = 0x388190u, .ld_json_as_str   = 0x386440u,
@@ -371,7 +372,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB5CEA8u, .pd_log_ring = 0xB64F28u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xf6,0xe0,0x93,0x00},
         .ld_max_dave      = 0xC3A2Du,
-        .ld_gw_send       = 0xAC4B0u,  .ld_gw_canary_ptr = 0x95E278u,
+        .ld_gw_send       = 0xAC4B0u,  .ld_gw_on_msg = 0xA8330u, .ld_gw_canary_ptr = 0x95E278u,
         .ld_ws_poll       = 0x3AD670u, .ld_ws_send_text  = 0x3AD0A0u,
         .ld_on_sc         = 0xFD000u,  .ld_on_ssu        = 0xFD5D0u,
         .ld_json_get      = 0x388190u, .ld_json_as_str   = 0x386440u,
@@ -395,7 +396,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB62798u, .pd_log_ring = 0xB6CEE8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xd6,0x86,0x94,0x00},
         .ld_max_dave      = 0xD6997u,
-        .ld_gw_send       = 0xBDFA0u,  .ld_gw_canary_ptr = 0x9BBBA8u,
+        .ld_gw_send       = 0xBDFA0u,  .ld_gw_on_msg = 0xB9A90u, .ld_gw_canary_ptr = 0x9BBBA8u,
         .ld_ws_poll       = 0x3F9B50u, .ld_ws_send_text  = 0x3F95A0u,
         .ld_on_sc         = 0x1175D0u, .ld_on_ssu        = 0x117BB0u,
         .ld_json_get      = 0x3CFB20u, .ld_json_as_str   = 0x3CDDE0u,
@@ -418,7 +419,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB62798u, .pd_log_ring = 0xB6CEE8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xd6,0x86,0x94,0x00},
         .ld_max_dave      = 0xD6997u,
-        .ld_gw_send       = 0xBDFA0u,  .ld_gw_canary_ptr = 0x9BBBA8u,
+        .ld_gw_send       = 0xBDFA0u,  .ld_gw_on_msg = 0xB9A90u, .ld_gw_canary_ptr = 0x9BBBA8u,
         .ld_ws_poll       = 0x3F9B50u, .ld_ws_send_text  = 0x3F95A0u,
         .ld_on_sc         = 0x1175D0u, .ld_on_ssu        = 0x117BB0u,
         .ld_json_get      = 0x3CFB20u, .ld_json_as_str   = 0x3CDDE0u,
@@ -442,7 +443,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB62798u, .pd_log_ring = 0xB6CEE8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xe6,0x83,0x94,0x00},
         .ld_max_dave      = 0xD6997u,
-        .ld_gw_send       = 0xBDFA0u,  .ld_gw_canary_ptr = 0x9BBBA8u,
+        .ld_gw_send       = 0xBDFA0u,  .ld_gw_on_msg = 0xB9A90u, .ld_gw_canary_ptr = 0x9BBBA8u,
         .ld_ws_poll       = 0x3F9B50u, .ld_ws_send_text  = 0x3F95A0u,
         .ld_on_sc         = 0x1175D0u, .ld_on_ssu        = 0x117BB0u,
         .ld_json_get      = 0x3CFB20u, .ld_json_as_str   = 0x3CDDE0u,
@@ -465,7 +466,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB62798u, .pd_log_ring = 0xB6CEE8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xe6,0x83,0x94,0x00},
         .ld_max_dave      = 0xD6997u,
-        .ld_gw_send       = 0xBDFA0u,  .ld_gw_canary_ptr = 0x9BBBA8u,
+        .ld_gw_send       = 0xBDFA0u,  .ld_gw_on_msg = 0xB9A90u, .ld_gw_canary_ptr = 0x9BBBA8u,
         .ld_ws_poll       = 0x3F9B50u, .ld_ws_send_text  = 0x3F95A0u,
         .ld_on_sc         = 0x1175D0u, .ld_on_ssu        = 0x117BB0u,
         .ld_json_get      = 0x3CFB20u, .ld_json_as_str   = 0x3CDDE0u,
@@ -490,7 +491,7 @@ static const struct fw_profile FW_PROFILES[] = {
         .pd_canary_ptr  = 0xB62798u, .pd_log_ring = 0xB6CEE8u,
         .o_uctx = {0x55,0x48,0x89,0xe5,0x41,0x56,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0x35,0xe6,0x83,0x94,0x00},
         .ld_max_dave      = 0xD6997u,
-        .ld_gw_send       = 0xBDFA0u,  .ld_gw_canary_ptr = 0x9BBBA8u,
+        .ld_gw_send       = 0xBDFA0u,  .ld_gw_on_msg = 0xB9A90u, .ld_gw_canary_ptr = 0x9BBBA8u,
         .ld_ws_poll       = 0x3F9B50u, .ld_ws_send_text  = 0x3F95A0u,
         .ld_on_sc         = 0x1175D0u, .ld_on_ssu        = 0x117BB0u,
         .ld_json_get      = 0x3CFB20u, .ld_json_as_str   = 0x3CDDE0u,
@@ -519,6 +520,7 @@ static const struct fw_profile *select_fw_profile(void) {
 #define TRAMP_USERCTX_OFF   0x0C00u
 #define TRAMP_DD_GWSEND_OFF 0x1800u
 #define TRAMP_DD_WSPOLL_OFF 0x1840u
+#define TRAMP_DD_ONMSG_OFF  0x1880u
 #define SH_WEB_PROPS_OFF    0x1000u
 #define SH_WEB_PROPS_CAP    0x0400u
 #define DD_WEB_PROPS_OFF    0x1900u
@@ -1326,6 +1328,8 @@ int main(void) {
     const uint8_t dave_patch[6] = {0xbe, 0x01, 0x00, 0x00, 0x00, 0x90};
     const uint8_t o_ws_poll[17] = {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
                                    0x48,0x83,0xe4,0xe0};
+    const uint8_t o_gw_on_msg[17] = {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
+                                     0x48,0x83,0xec,0x58};
     const uint8_t o_on_sc[20]   = {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53,
                                    0x48,0x81,0xec,0x98,0x00,0x00,0x00};
     const uint8_t o_on_ssu[16]  = {0x55,0x48,0x89,0xe5,0x41,0x57,0x41,0x56,0x53,
@@ -1555,6 +1559,11 @@ int main(void) {
                                                 memcpy(tp, o_ws_poll, 17); tp += 17;
                                                 make_abs_jmp14(tp, ld_base + fw->ld_ws_poll + 17u, 14);
 
+                                                /* Trampoline 3: GatewaySocket::OnMessage (17 clean bytes) */
+                                                uint8_t *to = img + TRAMP_DD_ONMSG_OFF;
+                                                memcpy(to, o_gw_on_msg, 17); to += 17;
+                                                make_abs_jmp14(to, ld_base + fw->ld_gw_on_msg + 17u, 14);
+
                                                 memcpy(img + 0x00, "DSCNGDD1", 8);
                                                 put64(img + 0x08, ld_base);
                                                 put64(img + 0x10, dd_cave + TRAMP_DD_GWSEND_OFF);
@@ -1565,6 +1574,7 @@ int main(void) {
                                                 put64(img + 0x38, ld_base + fw->ld_free_sized);
                                                 put32(img + 0x4c0, fw->ld_ws_state_off);
                                                 put32(img + 0x4e8, raw_mode);
+                                                put64(img + 0x4f0, dd_cave + TRAMP_DD_ONMSG_OFF);
                                                 {
                                                     const char *wp = dng_ident_web_properties();
                                                     size_t wlen = strlen(wp);
@@ -1575,6 +1585,7 @@ int main(void) {
                                                 if (remote_write_d(dd_pid, dd_cave, img, DD_CAVE_SIZE) == 0) {
                                                     if (sa_slot) dd_hook_set_active(dd_pid, sa_slot, dd_cave);
                                                     patch_fn(dd_pid, ld_base + fw->ld_gw_send, fw->o_gw_send, 20, dd_cave + DD_SYM_HOOK_GW_SEND,                 "ld_gw_send");
+                                                    patch_fn(dd_pid, ld_base + fw->ld_gw_on_msg, o_gw_on_msg, 17, dd_cave + DD_SYM_HOOK_GW_ON_MSG,               "ld_gw_on_msg");
                                                     patch_fn(dd_pid, ld_base + fw->ld_ws_poll, o_ws_poll,     17, dd_cave + DD_SYM_HOOK_WS_POLL,                 "ld_ws_poll");
                                                     patch_fn(dd_pid, ld_base + fw->ld_on_sc,   o_on_sc,       20, dd_cave + DD_SYM_HOOK_ON_STREAM_CREATE,        "ld_on_sc");
                                                     patch_fn(dd_pid, ld_base + fw->ld_on_ssu,  o_on_ssu,      16, dd_cave + DD_SYM_HOOK_ON_STREAM_SERVER_UPDATE, "ld_on_ssu");

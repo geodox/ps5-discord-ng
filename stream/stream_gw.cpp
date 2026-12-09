@@ -181,7 +181,8 @@ static bool is_title_id(const std::string &tid) {
 
 static std::string discord_external_asset(const std::string &url, const std::string &token) {
     std::string path = std::string("/api/v9/applications/") + DNG_PRESENCE_APP_ID + "/external-assets";
-    std::string hdrs = std::string(dng_ident_console_rest_headers()) +
+    std::string hdrs = std::string("Origin: https://discord.com\r\nReferer: https://discord.com/channels/@me\r\n") +
+                       dng_ident_rest_headers() +
                        "Authorization: " + token + "\r\nContent-Type: application/json\r\n";
     std::string req = json({{"urls", json::array({url})}}).dump();
     char *body = NULL;

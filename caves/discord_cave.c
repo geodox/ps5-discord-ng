@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 typedef void (*fn_gw_send_t)(void *gw, const void *json_val);
+typedef void (*fn_gw_on_msg_t)(void *gw, const void *std_str);
 typedef void (*fn_ws_poll_t)(void *ws);
 typedef void (*fn_ws_send_text_t)(void *ws, const void *std_str);
 typedef const void *(*fn_json_get_t)(const void *json_val, const char *key);
@@ -71,6 +72,9 @@ struct discord_ctx {
     uint64_t cnt_user_refresh;   /* 0x4e0 */
     uint32_t raw_mode;           /* 0x4e8: 1 = rewrite OP 2 IDENTIFY to web-consistent + trimmed caps */
     uint32_t cnt_ident_rewritten;/* 0x4ec */
+    uint64_t orig_gw_on_msg;     /* 0x4f0: trampoline to GatewaySocket::OnMessage */
+    uint32_t cnt_ready_stripped; /* 0x4f8: count of READY/READY_SUPPLEMENTAL stripped in-place */
+    uint32_t last_ready_saved_kb;/* 0x4fc: KiB removed from last stripped READY */
 };
 
 /* Pre-formatted web properties JSON past the trampolines; must match DD_WEB_PROPS_OFF in src/main.c */
@@ -141,9 +145,10 @@ static int rewrite_dd_identify(void *ws, const void *json_val) {
     char buf[1280];
     uint32_t out = 0;
     const char *p1 = "{\"op\":2,\"d\":{\"token\":\"";
-    /* 69695 = 0x1103F: libdiscord's 0x11030 | LAZY_USER_NOTES|NO_AFFINITIES|VERSIONED_READ_STATES|VERSIONED_USER_GUILD_SETTINGS.
-     * Drops OAuth2 intents and trims READY payload size for 150+ server accounts. */
-    const char *p2 = "\",\"capabilities\":69695,\"properties\":";
+    /* 86079 = 0x1503F: libdiscord's 0x11030 | LAZY_USER_NOTES|NO_AFFINITIES|VERSIONED_READ_STATES|
+     * VERSIONED_USER_GUILD_SETTINGS|PASSIVE_GUILD_UPDATE_V2. Drops OAuth2 intents, suppresses
+     * unsubscribed guild updates, and trims READY payload size for 150+ server accounts. */
+    const char *p2 = "\",\"capabilities\":86079,\"properties\":";
     const char *p3 = ",\"compress\":false,\"client_state\":{\"guild_versions\":{}}}}";
     for (uint32_t i = 0; p1[i] && out < sizeof(buf) - 1; i++) buf[out++] = p1[i];
     for (uint32_t i = 0; i < sizeof(tok) && tok[i] && out < sizeof(buf) - 1; i++) buf[out++] = tok[i];
@@ -172,6 +177,155 @@ void hook_gw_send(void *gw, const void *json_val) {
     g_ctx.cnt_gw_send++;
     if (rewrite_dd_identify(ws, json_val)) return;
     ((fn_gw_send_t)g_ctx.orig_gw_send)(gw, json_val);
+}
+
+static int mem_eq(const char *a, const char *b, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (a[i] != b[i]) return 0;
+    }
+    return 1;
+}
+
+static int contains_at_bounds(const char *buf, size_t len, const char *pat, size_t plen) {
+    if (len < plen) return 0;
+    size_t head = len < 256 ? len : 256;
+    for (size_t i = 0; i + plen <= head; i++) {
+        if (mem_eq(buf + i, pat, plen)) return 1;
+    }
+    if (len > 256) {
+        size_t tail_start = len > 96 ? len - 96 : 0;
+        for (size_t i = tail_start; i + plen <= len; i++) {
+            if (mem_eq(buf + i, pat, plen)) return 1;
+        }
+    }
+    return 0;
+}
+
+static int is_ready_dispatch(const char *buf, size_t len) {
+    return contains_at_bounds(buf, len, "\"t\":\"READY\"", 11) ||
+           contains_at_bounds(buf, len, "\"t\":\"READY_SUPPLEMENTAL\"", 24);
+}
+
+static int should_strip_key(const char *k, size_t n) {
+    /* Only strip independent bloat fields (keep channels for StartCall() lookup,
+     * users/merged_members/merged_presences for libdiscord's parallel indexing). */
+    switch (n) {
+        case 5:  return mem_eq(k, "roles", 5) || mem_eq(k, "notes", 5);
+        case 6:  return mem_eq(k, "emojis", 6);
+        case 7:  return mem_eq(k, "threads", 7);
+        case 8:  return mem_eq(k, "stickers", 8);
+        case 9:  return mem_eq(k, "presences", 9);
+        case 10: return mem_eq(k, "read_state", 10);
+        case 11: return mem_eq(k, "experiments", 11);
+        case 15: return mem_eq(k, "stage_instances", 15);
+        case 17: return mem_eq(k, "soundboard_sounds", 17) || mem_eq(k, "guild_experiments", 17);
+        case 19: return mem_eq(k, "user_guild_settings", 19);
+        case 21: return mem_eq(k, "permission_overwrites", 21);
+        case 22: return mem_eq(k, "guild_scheduled_events", 22);
+        default: return 0;
+    }
+}
+
+static size_t skip_json_string(const char *buf, size_t len, size_t pos) {
+    /* pos points at opening '"' */
+    pos++;
+    while (pos < len) {
+        char c = buf[pos];
+        if (c == '\\') {
+            pos += 2;
+            continue;
+        }
+        if (c == '"') return pos;
+        pos++;
+    }
+    return len;
+}
+
+/* Single-pass in-place compaction (w <= r invariant): empties heavy arrays/objects in
+ * READY / READY_SUPPLEMENTAL before libdiscord's jsoncpp parser allocates a DOM tree. */
+__attribute__((minsize, noinline))
+static size_t strip_ready_json_inplace(char *buf, size_t len) {
+    size_t r = 0, w = 0;
+    while (r < len) {
+        if (buf[r] != '"') {
+            buf[w++] = buf[r++];
+            continue;
+        }
+        size_t q_end = skip_json_string(buf, len, r);
+        if (q_end >= len) {
+            while (r < len) buf[w++] = buf[r++];
+            break;
+        }
+        size_t klen = q_end - r - 1;
+        size_t next = q_end + 1;
+        while (next < len && (buf[next] == ' ' || buf[next] == '\t' || buf[next] == '\r' || buf[next] == '\n'))
+            next++;
+
+        if (next < len && buf[next] == ':' && should_strip_key(buf + r + 1, klen)) {
+            size_t v = next + 1;
+            while (v < len && (buf[v] == ' ' || buf[v] == '\t' || buf[v] == '\r' || buf[v] == '\n'))
+                v++;
+            if (v < len && (buf[v] == '[' || buf[v] == '{')) {
+                char open_ch = buf[v];
+                char close_ch = (open_ch == '[') ? ']' : '}';
+                /* Scan balanced container starting at v */
+                size_t p = v + 1;
+                int depth = 1;
+                while (p < len && depth > 0) {
+                    char c = buf[p];
+                    if (c == '"') {
+                        size_t se = skip_json_string(buf, len, p);
+                        if (se >= len) { p = len; break; }
+                        p = se + 1;
+                        continue;
+                    }
+                    if (c == open_ch) depth++;
+                    else if (c == close_ch) depth--;
+                    p++;
+                }
+                if (depth == 0) {
+                    /* Copy key + ':' + open_ch, then emit close_ch */
+                    for (size_t i = r; i <= q_end; i++) buf[w++] = buf[i];
+                    buf[w++] = ':';
+                    buf[w++] = open_ch;
+                    buf[w++] = close_ch;
+                    r = p;
+                    continue;
+                }
+            }
+        }
+        for (size_t i = r; i <= q_end; i++) buf[w++] = buf[i];
+        r = q_end + 1;
+    }
+    if (w < len) buf[w] = '\0';
+    return w;
+}
+
+__attribute__((visibility("default")))
+void hook_gw_on_msg(void *gw, const void *std_str) {
+    if (std_str) {
+        const uint8_t *raw = (const uint8_t *)std_str;
+        uint64_t len = *(const uint64_t *)(raw + 0x10);
+        uint64_t cap = *(const uint64_t *)(raw + 0x18);
+        if (cap >= 0x10 && len >= 4096) {
+            char *buf = *(char *const *)raw;
+            if (buf && is_ready_dispatch(buf, (size_t)len)) {
+                size_t new_len = strip_ready_json_inplace(buf, (size_t)len);
+                if (new_len < (size_t)len) {
+                    g_ctx.cnt_ready_stripped++;
+                    g_ctx.last_ready_saved_kb = (uint32_t)(((size_t)len - new_len) >> 10);
+                    uint64_t s[4];
+                    s[0] = (uint64_t)(uintptr_t)buf;
+                    s[1] = 0;
+                    s[2] = (uint64_t)new_len;
+                    s[3] = (uint64_t)new_len | 0x10ULL;
+                    ((fn_gw_on_msg_t)g_ctx.orig_gw_on_msg)(gw, s);
+                    return;
+                }
+            }
+        }
+    }
+    ((fn_gw_on_msg_t)g_ctx.orig_gw_on_msg)(gw, std_str);
 }
 
 __attribute__((visibility("default")))
