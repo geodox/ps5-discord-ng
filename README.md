@@ -123,7 +123,7 @@ On any unsupported firmware, `ps5-discord-ng.elf` aborts cleanly without patchin
 
 ### Game Base does not appear, or shows "Sign in" / network error
 - Your local PS5 user must be **offline-activated ("fake signed in")** first if it has never signed into PSN; otherwise PS5 hides Game Base completely.
-- **Restored from a Sony backup/restore (or NP-signed-out):** Even if the account shows as "activated + signed in" in the registry (and account activators skip it), backup/restore does not restore NP files (`np/auth.dat` / `account.dat`), causing Game Base to show **Sign in** / network error. Check `discord-ng.log` for `Specified user[...] has not signed in to PSN yet.` or `failed to sceMirandaNpGetAccountCountry`. If you see those lines, run **np-fake-signin v1.4** (built against `ps5-payload-sdk >= v0.42` for FW 13.60), reboot, launch `ps5-discord-ng`, and sign out/back into your PS5 user once.
+- **Restored from a Sony backup/restore (or NP-signed-out):** Even if the account shows as "activated + signed in" in the registry (and account activators skip it), backup/restore does not restore NP files (`np/auth.dat` / `account.dat`), causing Game Base to show **Sign in** / network error. Check `discord-ng.log` for `Specified user[...] has not signed in to PSN yet.` or `failed to sceMirandaNpGetAccountCountry`. If you see those lines, run **[np-fake-signin](https://git.etawen.dev/earthonion/np-fake-signin/) v1.4** (built against `ps5-payload-sdk >= v0.42` for FW 13.60), reboot, launch `ps5-discord-ng`, and sign out/back into your PS5 user once.
 
 ### `http://<ps5-ip>:8099` does not load / no `discord-ng.log` is created
 - Confirm you are opening port **`:8099`** (not `:8089`).
