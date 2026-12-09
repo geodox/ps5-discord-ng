@@ -20,6 +20,8 @@ typedef void (*fn_json_as_str_t)(void *std_str_out, const void *json_val);
 typedef void (*fn_free_sized_t)(void *ptr, uint64_t sz);
 typedef int32_t (*fn_set_active_t)(void *core, uint64_t req_id, uint32_t active);
 typedef void (*fn_on_user_changed_t)(void *core, uint64_t user_id);
+typedef int32_t (*fn_http2_add_hdr_t)(int32_t req_id, const char *name, const char *value, int32_t mode);
+typedef int32_t (*fn_http2_create_req_t)(int32_t tmpl_id, int32_t method, const char *url, uint64_t content_len);
 
 /* DiscordDaemonCore fields (same on 12.40 and 13.20) */
 #define CORE_SELF_USER_ID 0xe8   /* u64 own Discord user id */
@@ -75,11 +77,19 @@ struct discord_ctx {
     uint64_t orig_gw_on_msg;     /* 0x4f0: trampoline to GatewaySocket::OnMessage */
     uint32_t cnt_ready_stripped; /* 0x4f8: count of READY/READY_SUPPLEMENTAL stripped in-place */
     uint32_t last_ready_saved_kb;/* 0x4fc: KiB removed from last stripped READY */
+    uint64_t fn_http2_add_hdr;   /* 0x500: real sceHttp2AddRequestHeader */
+    uint64_t fn_http2_create_req;/* 0x508: real sceHttp2CreateRequestWithURL */
+    uint32_t cnt_science_blocked;/* 0x510: /api/v9/science requests dropped in raw_mode */
+    uint32_t cnt_http_hdr_rewritten;/* 0x514: REST headers rewritten to Chrome Web */
 };
 
-/* Pre-formatted web properties JSON past the trampolines; must match DD_WEB_PROPS_OFF in src/main.c */
-#define DD_WEB_PROPS_OFF 0x1900u
-#define DD_WEB_PROPS_CAP 0x400u
+/* Pre-formatted web identity strings past the trampolines; must match DD_*_OFF in src/main.c */
+#define DD_WEB_PROPS_OFF     0x1900u
+#define DD_WEB_PROPS_CAP     0x400u
+#define DD_WEB_B64_PROPS_OFF 0x1D00u
+#define DD_WEB_B64_PROPS_CAP 0x400u
+#define DD_WEB_UA_OFF        0x2100u
+#define DD_WEB_UA_CAP        0x200u
 
 __attribute__((section(".ctx"), used))
 static volatile struct discord_ctx g_ctx;
@@ -397,4 +407,65 @@ int32_t hook_set_active(void *core, uint64_t req_id, uint32_t active) {
         g_ctx.cnt_user_refresh++;
     }
     return rc;
+}
+
+static int str_ieq(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    for (size_t i = 0; ; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca += 32;
+        if (cb >= 'A' && cb <= 'Z') cb += 32;
+        if (ca != cb) return 0;
+        if (ca == '\0') return 1;
+    }
+}
+
+static int str_contains(const char *s, const char *needle) {
+    if (!s || !needle || !needle[0]) return 0;
+    for (size_t i = 0; s[i]; i++) {
+        size_t j = 0;
+        while (needle[j] && s[i + j] == needle[j]) j++;
+        if (!needle[j]) return 1;
+    }
+    return 0;
+}
+
+/* libdiscord.sprx GOT hook for sceHttp2CreateRequestWithURL: drop /science analytics
+ * telemetry in raw_mode so PS5 SDK analytics payloads aren't posted on a user token. */
+__attribute__((visibility("default")))
+int32_t hook_http2_create_req(int32_t tmpl_id, int32_t method, const char *url, uint64_t content_len) {
+    if (g_ctx.raw_mode && url && str_contains(url, "/science")) {
+        g_ctx.cnt_science_blocked++;
+        return -1;
+    }
+    return ((fn_http2_create_req_t)g_ctx.fn_http2_create_req)(tmpl_id, method, url, content_len);
+}
+
+/* libdiscord.sprx GOT hook for sceHttp2AddRequestHeader: rewrite X-Super-Properties and
+ * User-Agent to our Chrome Web identity in raw_mode so REST calls don't leak PS5 SDK headers. */
+__attribute__((visibility("default")))
+int32_t hook_http2_add_hdr(int32_t req_id, const char *name, const char *value, int32_t mode) {
+    fn_http2_add_hdr_t orig = (fn_http2_add_hdr_t)g_ctx.fn_http2_add_hdr;
+    if (g_ctx.raw_mode && name) {
+        const char *web_b64 = (const char *)((uintptr_t)&g_ctx + DD_WEB_B64_PROPS_OFF);
+        const char *web_ua  = (const char *)((uintptr_t)&g_ctx + DD_WEB_UA_OFF);
+        if (str_ieq(name, "X-Super-Properties") && web_b64[0]) {
+            int32_t rc = orig(req_id, name, web_b64, mode);
+            if (web_ua[0]) orig(req_id, "User-Agent", web_ua, 0);
+            orig(req_id, "Origin", "https://discord.com", 0);
+            g_ctx.cnt_http_hdr_rewritten++;
+            return rc;
+        }
+        if (str_ieq(name, "User-Agent") && web_ua[0]) {
+            g_ctx.cnt_http_hdr_rewritten++;
+            return orig(req_id, name, web_ua, mode);
+        }
+        if (str_ieq(name, "Authorization") && web_ua[0]) {
+            int32_t rc = orig(req_id, name, value, mode);
+            orig(req_id, "User-Agent", web_ua, 0);
+            orig(req_id, "Origin", "https://discord.com", 0);
+            return rc;
+        }
+    }
+    return orig(req_id, name, value, mode);
 }

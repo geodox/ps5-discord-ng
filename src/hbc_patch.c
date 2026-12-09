@@ -814,8 +814,10 @@ int hbc_patch_overlay(const uint8_t *src, size_t src_len,
     int32_t s_cmctx = find_ascii_string_id(src, &H, &S, "ChannelMemberContext");
     if (s_dsl < 0 || s_wrap < 0 || s_set < 0 || s_cmctx < 0) return 0; /* Not NPXS40297 */
 
-    int fid_cont = -1, fid_dsl = -1;
+    int fid_cont = -1, fid_cont_wrap_only = -1, fid_dsl = -1;
     uint32_t cont_jmp_ip = 0, cont_jmp_sz = 0;
+    uint32_t cont_wo_jmp_ip = 0, cont_wo_jmp_sz = 0;
+    int wrap_fn_cnt = 0, set_fn_cnt = 0, both_fn_cnt = 0;
 
     for (uint32_t fid = 0; fid < H.functionCount; fid++) {
         struct hbc_fn f;
@@ -844,35 +846,60 @@ int hbc_patch_overlay(const uint8_t *src, size_t src_len,
             p += sz;
         }
 
-        if (has_wrap && has_set) {
-            /* Find `LoadConstNull rX; JmpFalse[Long] Lret, rY` jumping to `Ret rX` */
-            uint32_t q = 0;
+        if (has_wrap) wrap_fn_cnt++;
+        if (has_set)  set_fn_cnt++;
+        if (has_wrap && has_set) both_fn_cnt++;
+
+        if (has_wrap) {
+            /* Find `JmpFalse[Long] Lret, rY` jumping to either:
+             *  (a) `Ret rX` where `LoadConstNull rX` appeared earlier in the function, or
+             *  (b) `LoadConstNull rX; Ret rX` directly at `Lret`. */
+            uint8_t null_regs[256] = {0};
+            uint32_t q = 0, found_ip = 0, found_sz = 0;
             while (q < data_start) {
                 uint8_t op = code[q];
                 if (op >= 190 || OP_SIZE[op] == 0) break;
                 uint32_t sz = OP_SIZE[op];
                 if (q + sz > data_start) break;
-                if (op == OP_LOAD_CONST_NULL && q + sz + 3 <= data_start) {
-                    uint8_t nr = code[q + 1];
-                    uint32_t jp = q + sz;
-                    uint8_t jop = code[jp];
-                    if (jop == OP_JMP_FALSE || jop == OP_JMP_FALSE_LONG) {
-                        int32_t rel = (jop == OP_JMP_FALSE) ? (int8_t)code[jp + 1] : (int32_t)r32(code + jp + 1);
-                        int64_t tgt = (int64_t)jp + rel;
-                        if (tgt >= 0 && (uint32_t)tgt + 2 <= data_start &&
-                            code[tgt] == OP_RET && code[tgt + 1] == nr) {
-                            if (fid_cont >= 0) {
-                                if (err_buf) snprintf(err_buf, err_cap, "ambiguous OverlayContainer (%d, %u)", fid_cont, fid);
-                                return -1;
-                            }
-                            fid_cont = (int)fid;
-                            cont_jmp_ip = jp;
-                            cont_jmp_sz = OP_SIZE[jop];
+                if (op == OP_LOAD_CONST_NULL) {
+                    null_regs[code[q + 1]] = 1;
+                } else if (op == OP_JMP_FALSE || op == OP_JMP_FALSE_LONG) {
+                    int32_t rel = (op == OP_JMP_FALSE) ? (int8_t)code[q + 1] : (int32_t)r32(code + q + 1);
+                    int64_t tgt = (int64_t)q + rel;
+                    if (tgt >= 0 && (uint32_t)tgt + 2 <= data_start) {
+                        uint32_t t = (uint32_t)tgt;
+                        int is_ret_null = 0;
+                        if (code[t] == OP_RET && null_regs[code[t + 1]]) {
+                            is_ret_null = 1;
+                        } else if (code[t] == OP_LOAD_CONST_NULL && t + 4 <= data_start &&
+                                   code[t + 2] == OP_RET && code[t + 3] == code[t + 1]) {
+                            is_ret_null = 1;
+                        }
+                        if (is_ret_null) {
+                            found_ip = q;
+                            found_sz = sz;
                             break;
                         }
                     }
                 }
                 q += sz;
+            }
+            if (found_sz) {
+                if (has_set) {
+                    if (fid_cont >= 0) {
+                        if (err_buf) snprintf(err_buf, err_cap, "ambiguous OverlayContainer (%d, %u)", fid_cont, fid);
+                        return -1;
+                    }
+                    fid_cont = (int)fid;
+                    cont_jmp_ip = found_ip;
+                    cont_jmp_sz = found_sz;
+                } else if (fid_cont_wrap_only == -1) {
+                    fid_cont_wrap_only = (int)fid;
+                    cont_wo_jmp_ip = found_ip;
+                    cont_wo_jmp_sz = found_sz;
+                } else {
+                    fid_cont_wrap_only = -2; /* ambiguous fallback */
+                }
             }
         }
 
@@ -885,8 +912,15 @@ int hbc_patch_overlay(const uint8_t *src, size_t src_len,
         }
     }
 
+    if (fid_cont < 0 && fid_cont_wrap_only >= 0) {
+        fid_cont = fid_cont_wrap_only;
+        cont_jmp_ip = cont_wo_jmp_ip;
+        cont_jmp_sz = cont_wo_jmp_sz;
+    }
+
     if (fid_cont < 0 || fid_dsl < 0) {
-        if (err_buf) snprintf(err_buf, err_cap, "overlay targets not found (cont=%d dsl=%d)", fid_cont, fid_dsl);
+        if (err_buf) snprintf(err_buf, err_cap, "overlay targets not found (cont=%d dsl=%d wrap=%d set=%d both=%d)",
+                              fid_cont, fid_dsl, wrap_fn_cnt, set_fn_cnt, both_fn_cnt);
         return -1;
     }
 
