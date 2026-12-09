@@ -31,7 +31,7 @@ struct party_ctx {
 };
 
 __attribute__((section(".ctx"), used))
-volatile struct party_ctx g_ctx;
+static volatile struct party_ctx g_ctx;
 
 static inline uint64_t cstr_len(const volatile char *s) {
     uint64_t n = 0;

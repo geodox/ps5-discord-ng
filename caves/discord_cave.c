@@ -69,10 +69,16 @@ struct discord_ctx {
     uint64_t fn_on_user_changed; /* 0x4d0: DiscordDaemonCore::OnUserChanged */
     uint64_t cnt_set_active;     /* 0x4d8 */
     uint64_t cnt_user_refresh;   /* 0x4e0 */
+    uint32_t raw_mode;           /* 0x4e8: 1 = rewrite OP 2 IDENTIFY to web-consistent + trimmed caps */
+    uint32_t cnt_ident_rewritten;/* 0x4ec */
 };
 
+/* Pre-formatted web properties JSON past the trampolines; must match DD_WEB_PROPS_OFF in src/main.c */
+#define DD_WEB_PROPS_OFF 0x1900u
+#define DD_WEB_PROPS_CAP 0x400u
+
 __attribute__((section(".ctx"), used))
-volatile struct discord_ctx g_ctx;
+static volatile struct discord_ctx g_ctx;
 
 static void copy_sony_str_and_free(volatile char *dst, size_t dst_cap, uint8_t s[32]) {
     uint64_t len = *(const uint64_t *)(s + 0x10);
@@ -106,13 +112,65 @@ static void extract_json_str(const void *d, const char *key, volatile char *dst,
     copy_sony_str_and_free(dst, dst_cap, tmp);
 }
 
+__attribute__((minsize, noinline))
+static int rewrite_dd_identify(void *ws, const void *json_val) {
+    if (!g_ctx.raw_mode || !ws || !json_val || !g_ctx.fn_json_get || !g_ctx.fn_json_as_str || !g_ctx.fn_ws_send_text)
+        return 0;
+    /* Json::Value type at +0x8: 1=int, 2=uint, 7=object */
+    if (((const uint8_t *)json_val)[8] != 7) return 0;
+    fn_json_get_t jget = (fn_json_get_t)g_ctx.fn_json_get;
+    const void *op_v = jget(json_val, "op");
+    if (!op_v) return 0;
+    uint8_t op_t = ((const uint8_t *)op_v)[8];
+    if ((op_t != 1 && op_t != 2) || *(const int64_t *)op_v != 2) return 0;
+
+    const void *d = jget(json_val, "d");
+    if (!d || ((const uint8_t *)d)[8] != 7) return 0;
+
+    uint32_t st_off = g_ctx.ws_state_off ? g_ctx.ws_state_off : 0xe8u;
+    if (*(const uint32_t *)((const uint8_t *)ws + st_off) != 1) return 0;
+
+    const volatile char *wp = (const volatile char *)((uintptr_t)&g_ctx + DD_WEB_PROPS_OFF);
+    if (wp[0] != '{') return 0;
+
+    volatile char tok[256];
+    tok[0] = '\0';
+    extract_json_str(d, "token", tok, sizeof(tok));
+    if (!tok[0]) return 0;
+
+    char buf[1280];
+    uint32_t out = 0;
+    const char *p1 = "{\"op\":2,\"d\":{\"token\":\"";
+    /* 69695 = 0x1103F: libdiscord's 0x11030 | LAZY_USER_NOTES|NO_AFFINITIES|VERSIONED_READ_STATES|VERSIONED_USER_GUILD_SETTINGS.
+     * Drops OAuth2 intents and trims READY payload size for 150+ server accounts. */
+    const char *p2 = "\",\"capabilities\":69695,\"properties\":";
+    const char *p3 = ",\"compress\":false,\"client_state\":{\"guild_versions\":{}}}}";
+    for (uint32_t i = 0; p1[i] && out < sizeof(buf) - 1; i++) buf[out++] = p1[i];
+    for (uint32_t i = 0; i < sizeof(tok) && tok[i] && out < sizeof(buf) - 1; i++) buf[out++] = tok[i];
+    for (uint32_t i = 0; p2[i] && out < sizeof(buf) - 1; i++) buf[out++] = p2[i];
+    for (uint32_t i = 0; i < DD_WEB_PROPS_CAP - 1 && wp[i] && out < sizeof(buf) - 1; i++) buf[out++] = wp[i];
+    for (uint32_t i = 0; p3[i] && out < sizeof(buf) - 1; i++) buf[out++] = p3[i];
+    buf[out] = '\0';
+
+    uint64_t s[4];
+    s[0] = (uint64_t)(uintptr_t)buf;
+    s[1] = 0;
+    s[2] = (uint64_t)out;
+    s[3] = (uint64_t)out | 0x10ULL;
+    ((fn_ws_send_text_t)g_ctx.fn_ws_send_text)(ws, s);
+    g_ctx.cnt_ident_rewritten++;
+    return 1;
+}
+
 __attribute__((visibility("default")))
 void hook_gw_send(void *gw, const void *json_val) {
+    void *ws = NULL;
     if (gw) {
-        uint64_t ws = *(const uint64_t *)((const uint8_t *)gw + 0x88);
-        if (ws) g_ctx.gw_ws = ws;
+        ws = (void *)(uintptr_t)(*(const uint64_t *)((const uint8_t *)gw + 0x88));
+        if (ws) g_ctx.gw_ws = (uint64_t)(uintptr_t)ws;
     }
     g_ctx.cnt_gw_send++;
+    if (rewrite_dd_identify(ws, json_val)) return;
     ((fn_gw_send_t)g_ctx.orig_gw_send)(gw, json_val);
 }
 

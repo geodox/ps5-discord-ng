@@ -24,9 +24,17 @@ build_one() {
     local elf="$OUT/${name}.elf"
     local bin="$OUT/${name}.bin"
 
-    "$CC" -O2 -fPIE -fvisibility=hidden -fno-stack-protector -fno-asynchronous-unwind-tables \
+    "$CC" -O2 -fPIE -fvisibility=hidden -fdirect-access-external-data -fno-stack-protector -fno-asynchronous-unwind-tables \
         -fno-exceptions -ffreestanding -mno-red-zone -Wall -Wextra \
         -c "$src" -o "$obj"
+
+    # Guard against GOT / absolute relocations: flat caves are linked at 0x0 without -pie,
+    # so ld.lld would relax GOTPCRELX `add` into an absolute immediate (`add $0x0, %reg`).
+    if readelf -rW "$obj" | grep -qE 'GOTPCREL|R_X86_64_(32|32S|64)\b'; then
+        echo "ERROR: $obj contains non-RIP-relative or GOT relocations:" >&2
+        readelf -rW "$obj" | grep -E 'GOTPCREL|R_X86_64_(32|32S|64)\b' >&2
+        exit 1
+    fi
 
     if [ -n "$LD" ]; then
         "$LD" -T "$HERE/cave.ld" -nostdlib "$obj" -o "$elf"

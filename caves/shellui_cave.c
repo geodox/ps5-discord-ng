@@ -54,11 +54,13 @@ struct shellui_ctx {
 };
 
 /* Capture buffer past the trampolines; must match SH_IDENT_OFF/SH_IDENT_CAP in src/main.c */
-#define IDENT_OFF 0xC80u
-#define IDENT_CAP 0x380u
+#define IDENT_OFF     0xC80u
+#define IDENT_CAP     0x380u
+#define WEB_PROPS_OFF 0x1000u
+#define WEB_PROPS_CAP 0x400u
 
 __attribute__((section(".ctx"), used))
-volatile struct shellui_ctx g_ctx;
+static volatile struct shellui_ctx g_ctx;
 
 static inline void force_avail_fields(void *self) {
     uint8_t *p = (uint8_t *)self;
@@ -214,14 +216,36 @@ static struct mono_string *with_current_token(struct mono_string *msg) {
     int same = (end - start == n);
     for (int j = 0; same && j < n; j++) same = (msg->chars[start + j] == (uint16_t)(uint8_t)cur[j]);
     if (!same) g_ctx.ident_stale++;
+
+    int is_identify = 0;
+    for (int i = 0; i + 6 <= len; i++) {
+        if (match_at(msg, i, "\"op\":2") &&
+            (i + 6 >= len || msg->chars[i + 6] < '0' || msg->chars[i + 6] > '9')) {
+            is_identify = 1;
+            break;
+        }
+    }
+
     if (same && !g_ctx.raw_mode) return msg;
 
     char tmp[3840];
     int out = 0, from = g_ctx.raw_mode ? tok_at : 0;
-    if (start + (n - from) + (len - end) >= (int)sizeof(tmp)) return msg;
-    for (int i = 0; i < start; i++) tmp[out++] = (char)(msg->chars[i] & 0x7f);
-    for (int j = from; j < n; j++) tmp[out++] = cur[j];
-    for (int i = end; i < len; i++) tmp[out++] = (char)(msg->chars[i] & 0x7f);
+    const volatile char *wp = (const volatile char *)((uintptr_t)&g_ctx + WEB_PROPS_OFF);
+    if (g_ctx.raw_mode && is_identify && wp[0] == '{') {
+        const char *p1 = "{\"op\":2,\"d\":{\"token\":\"";
+        const char *p2 = "\",\"capabilities\":4144,\"properties\":";
+        const char *p3 = ",\"compress\":false}}";
+        for (int i = 0; p1[i] && out < (int)sizeof(tmp) - 1; i++) tmp[out++] = p1[i];
+        for (int j = from; j < n && out < (int)sizeof(tmp) - 1; j++) tmp[out++] = cur[j];
+        for (int i = 0; p2[i] && out < (int)sizeof(tmp) - 1; i++) tmp[out++] = p2[i];
+        for (int i = 0; i < (int)WEB_PROPS_CAP - 1 && wp[i] && out < (int)sizeof(tmp) - 1; i++) tmp[out++] = wp[i];
+        for (int i = 0; p3[i] && out < (int)sizeof(tmp) - 1; i++) tmp[out++] = p3[i];
+    } else {
+        if (start + (n - from) + (len - end) >= (int)sizeof(tmp)) return msg;
+        for (int i = 0; i < start; i++) tmp[out++] = (char)(msg->chars[i] & 0x7f);
+        for (int j = from; j < n; j++) tmp[out++] = cur[j];
+        for (int i = end; i < len; i++) tmp[out++] = (char)(msg->chars[i] & 0x7f);
+    }
     tmp[out] = '\0';
     fn_mono_domain_get dom_get = (fn_mono_domain_get)g_ctx.mono_domain_get;
     fn_mono_string_new str_new = (fn_mono_string_new)g_ctx.mono_string_new;
@@ -231,8 +255,8 @@ static struct mono_string *with_current_token(struct mono_string *msg) {
 __attribute__((used))
 int32_t hook_send_text(void *handle, struct mono_string *msg) {
     g_ctx.cnt_send_text++;
-    if (msg && msg->length > 0 && msg->length < 0x4000) capture_identify(msg);
     if (msg && msg->length >= 10 && msg->length < 3500) msg = with_current_token(msg);
+    if (msg && msg->length > 0 && msg->length < 0x4000) capture_identify(msg);
     fn_send_text_orig orig = (fn_send_text_orig)g_ctx.orig_send_text_tramp;
     return orig(handle, msg);
 }

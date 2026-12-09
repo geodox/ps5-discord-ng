@@ -511,7 +511,7 @@ static const struct fw_profile *select_fw_profile(void) {
     return NULL;
 }
 
-#define SH_CAVE_SIZE 0x1000u
+#define SH_CAVE_SIZE 0x2000u
 #define PD_CAVE_SIZE 0x1000u
 #define DD_CAVE_SIZE 0x2000u
 #define TRAMP_GET_AVAIL_OFF 0x0C00u
@@ -519,6 +519,10 @@ static const struct fw_profile *select_fw_profile(void) {
 #define TRAMP_USERCTX_OFF   0x0C00u
 #define TRAMP_DD_GWSEND_OFF 0x1800u
 #define TRAMP_DD_WSPOLL_OFF 0x1840u
+#define SH_WEB_PROPS_OFF    0x1000u
+#define SH_WEB_PROPS_CAP    0x0400u
+#define DD_WEB_PROPS_OFF    0x1900u
+#define DD_WEB_PROPS_CAP    0x0400u
 
 static void dlog(const char *fmt, ...) {
     char buf[512];
@@ -1080,6 +1084,11 @@ static int install_shellui(pid_t shell_pid, const struct fw_profile *fw,
     put32(img + 0x7c, fw->csus_is_dword);
     memcpy(img + 0x80, token, strlen(token) + 1);
     memcpy(img + 0x180, tok_type, strlen(tok_type) + 1);
+    {
+        const char *wp = dng_ident_web_properties();
+        size_t wlen = strlen(wp);
+        if (wlen < SH_WEB_PROPS_CAP) memcpy(img + SH_WEB_PROPS_OFF, wp, wlen + 1);
+    }
 
     if (remote_write_d(shell_pid, sh_cave, img, SH_CAVE_SIZE)) {
         dlog("FAIL write SceShellUI cave\n");
@@ -1351,6 +1360,7 @@ int main(void) {
 
                 char rtok[256] = {0}, rtype[32] = {0};
                 uint32_t rraw = rc.raw_mode;
+                raw_mode = rraw;
                 snprintf(rtok, sizeof(rtok), "%s", rc.token);
                 log_redact_secret(rtok);
                 if (strcmp(rc.username, "manual") && strcmp(rc.username, "migrated"))
@@ -1530,6 +1540,7 @@ int main(void) {
                                         if (dd_cave) {
                                             uint8_t *img = calloc(1, DD_CAVE_SIZE);
                                             if (img) {
+                                                _Static_assert(sizeof(discord_cave_bin) <= TRAMP_DD_GWSEND_OFF, "Discord cave code overlaps its trampolines");
                                                 memcpy(img, discord_cave_bin, sizeof(discord_cave_bin));
 
                                                 /* Trampoline 1: GatewaySocket::Send (20 bytes; reloc canary ptr) */
@@ -1553,6 +1564,12 @@ int main(void) {
                                                 put64(img + 0x30, ld_base + fw->ld_json_as_str);
                                                 put64(img + 0x38, ld_base + fw->ld_free_sized);
                                                 put32(img + 0x4c0, fw->ld_ws_state_off);
+                                                put32(img + 0x4e8, raw_mode);
+                                                {
+                                                    const char *wp = dng_ident_web_properties();
+                                                    size_t wlen = strlen(wp);
+                                                    if (wlen < DD_WEB_PROPS_CAP) memcpy(img + DD_WEB_PROPS_OFF, wp, wlen + 1);
+                                                }
                                                 uintptr_t sa_slot = dd_prepare_set_active(dd_pid, fw, img);
 
                                                 if (remote_write_d(dd_pid, dd_cave, img, DD_CAVE_SIZE) == 0) {
