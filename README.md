@@ -14,6 +14,7 @@ Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds
 [![Firmware](https://img.shields.io/badge/Firmware-11.20%20%7C%2011.60%20%7C%2012.xx%20%7C%2013.xx-168E78?style=for-the-badge)](#testing-and-current-status)
 [![DAVE E2EE](https://img.shields.io/badge/Voice%20%26%20Stream-DAVE%20E2EE-5865F2?style=for-the-badge)](#native-1080p60-go-live-streaming)
 [![MIT License](https://img.shields.io/badge/License-MIT-556477?style=for-the-badge)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VEAsPEMkYg)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/geodox)
 
 [**Before Installing**](#before-installing) · [**Installing & Sign-In**](#installing--first-time-sign-in) · [**Troubleshooting**](#troubleshooting) · [**Native Go Live**](#native-1080p60-go-live-streaming) · [**Building**](#building-from-source)
