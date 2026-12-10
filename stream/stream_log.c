@@ -318,8 +318,9 @@ void slog(const char *fmt, ...) {
     char raw[1024], msg[1024];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(raw, sizeof(raw), fmt, ap);
+    int len = vsnprintf(raw, sizeof(raw), fmt, ap);
     va_end(ap);
+    if (len >= (int)sizeof(raw)) raw[sizeof(raw) - 2] = '\n'; /* keep the line break when cut */
     log_redact(raw, msg, sizeof(msg));
 
     struct timespec ts;

@@ -240,11 +240,15 @@ static int g_stream_retry_cnt = 0;
 /* Earliest time the next STREAM_CREATE may go out (retry backoff, or a pause
  * after deleting a stream Discord still holds for us). */
 static uint64_t g_stream_not_before_ms = 0;
+/* Last stream we deleted: Discord echoes it back as a STREAM_CREATE without an
+ * RTC server, which must not trigger another delete. */
+static std::string g_last_deleted_key;
+static uint64_t g_last_deleted_ms = 0;
 static int g_want_stop = 0;
 static int g_waiting_voice_claim = 0;
 static int g_use_bridge = 0;
 static uint64_t g_connect_start_ms = 0;
-static stream_avcap_cfg_t g_req_cfg = { 1280, 720, 30, 5000000, 128000 };
+static stream_avcap_cfg_t g_req_cfg = { 1280, 720, 30, 5000000, 128000, 0 };
 
 /* ---- SceDiscordDaemon (libdiscord.sprx) bridge cave layout ---- */
 struct dd_bridge_ctx {
@@ -341,6 +345,23 @@ static std::atomic<int> g_stream_stop{0};
 static std::atomic<int> g_stream_force_kf{0};
 static std::atomic<int> g_no_game{0}; /* presence: no game in the foreground */
 static std::atomic<int> g_want_paused{-1}; /* -1 = no change, 0 = resume, 1 = pause */
+static std::atomic<int> g_home_stream{0}; /* user setting: stream the Home screen */
+static std::atomic<uint32_t> g_game_app{0};    /* app id of the running game, 0 = none */
+static std::atomic<uint32_t> g_focused_app{0}; /* app id with focus, 0 = unknown */
+static std::atomic<int> g_user_away{0};       /* PS5 user logged out (rest mode) */
+static std::atomic<uint32_t> g_ctrl_app{0};    /* app id with controller focus, 0 = unknown */
+
+/* Capture the whole screen only when the system UI is in front: on Home (no
+ * game, or the game in the background) and while the Control Center has the
+ * controller. Otherwise the game-only source keeps notifications out. */
+static int want_full_screen(void) {
+    if (!g_home_stream.load()) return 0;
+    if (g_no_game.load()) return 1;
+    uint32_t game = g_game_app.load();
+    if (!game) return 0;
+    uint32_t focus = g_focused_app.load(), ctrl = g_ctrl_app.load();
+    return (focus != 0 && focus != game) || (ctrl != 0 && ctrl != game);
+}
 
 /* ---- Stream Media Pump Context ---- */
 struct media_ctx {
@@ -352,6 +373,7 @@ struct media_ctx {
     std::atomic<int> stop{0};
     std::atomic<int> video_dead{0};
     std::atomic<int> start_paused{0};
+    int full_screen = 0; /* cap was opened with stream_avcap_cfg_t.full_screen */
 };
 
 static void *video_pump_thread(void *arg) {
@@ -406,9 +428,9 @@ static void *video_pump_thread(void *arg) {
         int is_kf = 0;
         uint64_t pts_us = 0;
         int n = stream_avcap_read_video(m->cap, raw, raw_cap, &is_kf, &pts_us);
-        /* The Home screen encodes as black frames instead of the privacy code, so
-         * drop frames and pause while presence sees no game running. */
-        int no_game = (n > 0 && g_no_game.load());
+        /* The game-only source encodes the Home screen as black frames instead of
+         * the privacy code, so drop frames and pause while presence sees no game. */
+        int no_game = (n > 0 && g_no_game.load() && !m->full_screen);
         if (no_game) n = 0;
         if (n == 0) {
             /* Privacy-guarded / PS5 Home screen (0x8195000e): auto-pause after 500ms */
@@ -665,11 +687,24 @@ static void *stream_session_thread(void *arg) {
                 g_want_paused.store(1);
                 slog("[stream] Game closed -> OP 22 STREAM_SET_PAUSED (paused=true), waiting for game\n");
             }
-        } else if (cap_paused_for_game && t >= next_reopen_ms) {
+        } else if (pumps_started && mctx.full_screen != want_full_screen()) {
+            /* Entered or left Home with Home streaming on: reopen on the other source. */
+            mctx.stop.store(1);
+            if (v_thr) { pthread_join(v_thr, NULL); v_thr = 0; }
+            if (a_thr) { pthread_join(a_thr, NULL); a_thr = 0; }
+            if (cap) { stream_avcap_close(cap); cap = NULL; }
+            pumps_started = 0;
+            cap_paused_for_game = 1;
+            next_reopen_ms = t;
+            slog("[stream] switching capture to %s source\n", want_full_screen() ? "full-screen (Home)" : "game-only");
+        }
+        if (!pumps_started && cap_paused_for_game && t >= next_reopen_ms) {
             next_reopen_ms = t + 1500;
+            cfg.full_screen = (uint32_t)want_full_screen();
             cap = stream_avcap_open(&cfg);
             if (cap) {
                 mctx.cap = cap;
+                mctx.full_screen = (int)cfg.full_screen;
                 mctx.stop.store(0);
                 mctx.video_dead.store(0);
                 /* Keep stream paused until video_pump_thread receives the first real frame */
@@ -840,6 +875,7 @@ static void *stream_session_thread(void *arg) {
 
                     /* Start Avcap2 HW capture & pumps! */
                     if (!pumps_started) {
+                        cfg.full_screen = (uint32_t)want_full_screen();
                         cap = stream_avcap_open(&cfg);
                         if (!cap) {
                             pthread_mutex_lock(&g_mtx);
@@ -850,6 +886,7 @@ static void *stream_session_thread(void *arg) {
                             break;
                         }
                         mctx.cap = cap;
+                        mctx.full_screen = (int)cfg.full_screen;
                         mctx.dave = dave;
                         mctx.rtp = rtp;
                         mctx.video_ssrc = video_ssrc;
@@ -1177,6 +1214,7 @@ static void *main_gw_thread(void *arg) {
         uint64_t last_hb = now_ms();
         uint64_t last_ping = now_ms();
         uint64_t last_pres = 0;
+        uint64_t last_focus = 0;
         int64_t last_seq = resuming ? resume_seq : -1;
         int sent_identify = 0;
         int got_ready = 0;
@@ -1199,10 +1237,22 @@ static void *main_gw_thread(void *arg) {
                 last_hb = t;
                 hb_acked = false;
             }
+            if (t - last_focus >= 1000) {
+                last_focus = t;
+                g_focused_app.store(presence_focused_app_id());
+            }
             if (got_ready && (last_pres == 0 || t - last_pres >= 5000)) {
                 last_pres = t;
                 char gtid[16] = {0}, gname[128] = {0};
-                presence_detect_game(gtid, sizeof(gtid), gname, sizeof(gname));
+                uint32_t gapp = 0;
+                presence_detect_game(gtid, sizeof(gtid), gname, sizeof(gname), &gapp);
+                if (g_user_away.load()) {
+                    /* Rest mode keeps the game suspended, but nobody is playing it. */
+                    gtid[0] = '\0';
+                    gname[0] = '\0';
+                    gapp = 0;
+                }
+                g_game_app.store(gapp);
                 int icon_ready = g_pres_dirty.exchange(0);
                 if (cur_game_tid != gtid || icon_ready) {
                     if (cur_game_tid != gtid) game_start_ms = stream_ws_utc_now_ms();
@@ -1338,6 +1388,16 @@ static void *main_gw_thread(void *arg) {
                     snprintf(g_st.last_error, sizeof(g_st.last_error), "connect timeout");
                 }
             }
+            if (!do_delete && !g_want_stream && !g_stream_thr_running && !g_stream_key.empty() &&
+                (g_st.state == STREAM_STATE_IDLE || g_st.state == STREAM_STATE_ERROR)) {
+                /* We gave up (or the session ended on an error), but Discord still
+                 * holds our stream: without a delete it stays "Live" in voice and
+                 * Stop does nothing because we're already idle. */
+                skey = g_stream_key;
+                g_stream_key.clear();
+                use_bridge_now = g_use_bridge;
+                do_delete = 1;
+            }
             if (g_use_bridge && !g_stream_thr_running) {
                 dd_bridge_ctx bctx;
                 if (bridge_read(&bctx) == 0) {
@@ -1349,8 +1409,25 @@ static void *main_gw_thread(void *arg) {
                         if (!bctx.sc_rtc_server_id[0] || !bctx.sc_rtc_channel_id[0]) {
                             /* Seen right after STREAM_DELETE: no RTC server yet. Accepting it
                              * would mark a stream as created with nothing to connect to. */
-                            slog("[bridge] ignored STREAM_CREATE without rtc server (key=%s)\n",
-                                 bctx.sc_stream_key);
+                            /* The key ends in the streamer's user id; the logger masks
+                             * ids, so say whether it's ours. */
+                            const char *k = bctx.sc_stream_key;
+                            size_t kl = strlen(k), ul = strlen(g_st.user_id);
+                            int self = (ul > 0 && kl > ul && k[kl - ul - 1] == ':' &&
+                                        strcmp(k + kl - ul, g_st.user_id) == 0);
+                            slog("[bridge] ignored STREAM_CREATE without rtc server (key=%s, %s)\n",
+                                 k, self ? "ours" : "another user's");
+                            if (self && !g_stream_thr_running &&
+                                !(g_last_deleted_key == k && t - g_last_deleted_ms < 10000)) {
+                                /* Discord still holds a stream of ours with no server, e.g.
+                                 * left by an earlier run of the payload. It won't answer a
+                                 * new STREAM_CREATE until that one is deleted. */
+                                slog("[bridge] stale stream of ours -> deleting it\n");
+                                if (g_stream_key.empty()) g_stream_key = k;
+                                if (g_st.state == STREAM_STATE_CONNECTING && !g_want_stream) {
+                                    g_want_stream = 1; /* re-send STREAM_CREATE after the delete */
+                                }
+                            }
                         } else {
                             g_stream_key     = bctx.sc_stream_key;
                             g_rtc_server_id  = bctx.sc_rtc_server_id;
@@ -1389,6 +1466,10 @@ static void *main_gw_thread(void *arg) {
 
             if (do_delete) {
                 slog("[gw] sending OP 19 STREAM_DELETE (%s, bridge=%d)\n", skey.c_str(), use_bridge_now);
+                pthread_mutex_lock(&g_mtx);
+                g_last_deleted_key = skey;
+                g_last_deleted_ms = t;
+                pthread_mutex_unlock(&g_mtx);
                 json j = {{"op", 19}, {"d", {{"stream_key", skey}}}};
                 if (use_bridge_now) bridge_send_json(j); else ws_send_json(ws, j);
             } else if (!skey.empty() && !do_create && !do_claim_voice) {
@@ -1784,6 +1865,24 @@ extern "C" int stream_gw_request_start(uint32_t width, uint32_t height, uint32_t
     g_stream_retry_cnt = 0;
     pthread_mutex_unlock(&g_mtx);
     return 0;
+}
+
+extern "C" void stream_gw_set_controller_focus(uint32_t app_id) {
+    g_ctrl_app.store(app_id);
+}
+
+extern "C" void stream_gw_set_user_logged_in(int logged_in) {
+    if (g_user_away.exchange(logged_in ? 0 : 1) != (logged_in ? 0 : 1))
+        slog("[presence] PS5 user logged %s\n", logged_in ? "in" : "out (rest mode?) -> no game shown");
+}
+
+extern "C" void stream_gw_set_home_stream(int on) {
+    g_home_stream.store(on ? 1 : 0);
+    slog("[stream] Home screen streaming %s\n", on ? "on" : "off");
+}
+
+extern "C" int stream_gw_get_home_stream(void) {
+    return g_home_stream.load();
 }
 
 extern "C" void stream_gw_request_stop(void) {

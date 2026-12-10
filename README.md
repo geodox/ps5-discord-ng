@@ -156,10 +156,12 @@ Stream your PS5 gameplay directly to any Discord voice channel **while staying i
 </tr></table>
 </div>
 
-- **Hardware-encoded H.264 + 48 kHz stereo Opus:** captures directly from `libSceAvcap2` + `ResourceArbitrator` (presets: **720p30**, **720p60**, **1080p30**, **1080p60** up to 10 Mbps) with zero PC or capture card.
+- **Hardware-encoded H.264 + 48 kHz stereo Opus:** captures directly from `libSceAvcap2` + `ResourceArbitrator` (presets: **720p30**, **720p30 at 2.5 Mbps** for weak Wi-Fi, **720p60**, **1080p30**, **1080p60** up to 10 Mbps) with zero PC or capture card.
 - **Full DAVE E2EE:** built-in `libdave` + `mlspp` + BoringSSL MLS session encryption on top of `aead_aes256_gcm_rtpsize` UDP transport with RTCP PLI/FIR keyframe recovery.
 - **Simultaneous Game Base Voice + Go Live:** bridges `OP 18 / 19 / 21 / 22` signaling over `SceDiscordDaemon`'s live gateway socket so your PS5 voice call stays connected while you stream.
 - **Auto-pause on game close:** sends `OP 22 STREAM_SET_PAUSED` when a game closes and automatically resumes with a fresh keyframe when another game starts.
+- **Optional Home screen streaming:** turn on **Stream Home Screen** (Voice Chat panel or web UI) to show the PS5 menus when no game is running, and the Control Center or Home when you open them over a game. Off by default; there is no audio on Home while no game is running.
+- **Auto-reconnect:** if the stream connection drops (Wi-Fi hiccup, network change), Go Live reconnects by itself, up to 5 attempts. Rest mode ends the stream and hides the game from your Discord status until you wake the console.
 - **Live Voice Chat panel controls + web fallback:** toggle **Go Live / Stop Go Live**, view live status & viewer count, and switch **Stream Quality** right from the PS5 Voice Chat panel — or from any browser at `http://<ps5-ip>:8099/`.
 
 ## Building From Source

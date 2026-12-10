@@ -55,6 +55,18 @@ int stream_gw_request_start(uint32_t width, uint32_t height, uint32_t fps, uint3
 /* Request Go Live stream stop. */
 void stream_gw_request_stop(void);
 
+/* Stream the Home screen (whole-screen capture while no game runs). Takes
+ * effect immediately, also while live. */
+void stream_gw_set_home_stream(int on);
+int stream_gw_get_home_stream(void);
+
+/* App id that has controller focus (SceShellUI while the Control Center is open). */
+void stream_gw_set_controller_focus(uint32_t app_id);
+
+/* The PS5 user logged out (rest mode, user switch) or back in. While logged
+ * out, presence shows no game. */
+void stream_gw_set_user_logged_in(int logged_in);
+
 /* Snapshot current status for HTTP UI. */
 void stream_gw_get_status(stream_status_t *out);
 

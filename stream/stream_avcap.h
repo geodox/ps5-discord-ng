@@ -10,6 +10,7 @@ typedef struct stream_avcap_cfg {
     uint32_t fps;        /* 30 or 60 */
     uint32_t bitrate;    /* bps, e.g. 5000000 */
     uint32_t audio_bps;  /* Opus bitrate, e.g. 128000 */
+    uint32_t full_screen; /* 1 = whole screen incl. system UI (Home), 0 = game only */
 } stream_avcap_cfg_t;
 
 typedef struct stream_avcap stream_avcap_t;
@@ -17,7 +18,7 @@ typedef struct stream_avcap stream_avcap_t;
 /* Resolve libSceAvcap2 + libSceResourceArbitrator once per process. */
 int stream_avcap_global_init(void);
 
-/* Start HW H.264 video capture + share-ring float32 audio capture + Opus encoder. */
+/* Start HW H.264 video capture + share-ring audio (SceAvCapture Opus, else float32 PCM + libopus). */
 stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg);
 
 /* Stop and release all handles + ResourceArbitrator(165) display slot. */

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <ps5/mdbg.h>
 
+#include "stream_gw.h"
 #include "stream_log.h"
 
 #define PD_SLOTS        0x7fdu
@@ -79,6 +80,13 @@ void syslog_pump_party(pid_t pid, uintptr_t ring_global) {
             if (!end || end[0] != ':' || (uint32_t)seq != g_pd.next + k) continue;
             char *msg = end + 1;
             if (*msg == ' ') msg++;
+            /* Controller focus changes (e.g. Control Center opened over a game). */
+            static const char LNC[] = "LncStateUpdated, type:0x1004, appId:";
+            const char *lnc = strstr(msg, LNC);
+            if (lnc) stream_gw_set_controller_focus((uint32_t)strtoul(lnc + sizeof(LNC) - 1, NULL, 16));
+            /* Rest mode logs the user out and waking logs them back in. */
+            if (strstr(msg, "LocalUser LOG-OUT: ")) stream_gw_set_user_logged_in(0);
+            if (strstr(msg, "LocalUser LOG-IN: ")) stream_gw_set_user_logged_in(1);
             emit_lines("[pd]", msg);
         }
         g_pd.next += n;

@@ -83,6 +83,7 @@ static const char INDEX_HTML[] =
 "<button id='btnGo' class='b-go' onclick='startStream()'>Go Live</button>"
 "<button id='btnStop' class='b-stop' onclick='stopStream()'>Stop</button>"
 "</div>"
+"<label style='display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;margin-top:10px'><input type='checkbox' id='homeStream' onchange='saveHome()'> Stream Home screen (shows the PS5 menus when no game is running; no audio on Home)</label>"
 "<div class='box' style='margin-top:14px'>"
 "<div class='k' style='margin-bottom:8px'>VOICE OVERLAY (PS5 SCREEN)</div>"
 "<div style='display:flex;gap:10px;align-items:center;flex-wrap:wrap'>"
@@ -118,6 +119,7 @@ static const char INDEX_HTML[] =
 "try{const r=await fetch('/api/status');const s=await r.json();"
 "const p=document.getElementById('pill');const st=(s.state==='live'&&s.paused)?'paused':s.state;p.textContent=st.toUpperCase();p.className='pill p-'+st;"
 "document.getElementById('user').textContent=s.gw_connected?(s.username+' ('+s.user_id+')'):'Connecting...';"
+"if(!window.hsInit&&typeof s.home_stream==='boolean'){window.hsInit=1;document.getElementById('homeStream').checked=s.home_stream;}"
 "if(s.gw_connected&&!chLoaded)loadChannels();"
 "let vname=s.channel_id;for(const g of guilds){const ch=g.channels.find(c=>c.id===s.channel_id);if(ch){vname=g.name+' / '+ch.name;break;}}"
 "document.getElementById('voice').textContent=s.in_voice?vname:'Not in a voice channel';"
@@ -171,6 +173,7 @@ static const char INDEX_HTML[] =
 "const ch=document.getElementById('ovChat').checked?1:0;"
 "const pos=document.getElementById('ovPos').value;"
 "await fetch('/api/overlay?enabled='+en+'&self='+sl+'&chat='+ch+'&pos='+encodeURIComponent(pos),{method:'POST'});}"
+"async function saveHome(){await fetch('/api/home_stream?on='+(document.getElementById('homeStream').checked?1:0),{method:'POST'});}"
 "const timer=setInterval(refresh,1500);refresh();loadOv();"
 "</script></body></html>";
 
@@ -204,6 +207,23 @@ static void ov_save_cfg(void) {
     FILE *fp = fopen("/data/discord-ng/overlay.cfg", "w");
     if (!fp) return;
     fprintf(fp, "%d %d %s %d\n", g_ov_enabled, g_ov_show_self, g_ov_pos, g_ov_chat);
+    fclose(fp);
+}
+
+#define HOME_STREAM_CFG "/data/discord-ng/home_stream.cfg"
+
+static void home_stream_load_cfg(void) {
+    FILE *fp = fopen(HOME_STREAM_CFG, "r");
+    if (!fp) return;
+    int on = 0;
+    if (fscanf(fp, "%d", &on) == 1) stream_gw_set_home_stream(on);
+    fclose(fp);
+}
+
+static void home_stream_save_cfg(int on) {
+    FILE *fp = fopen(HOME_STREAM_CFG, "w");
+    if (!fp) return;
+    fprintf(fp, "%d\n", on ? 1 : 0);
     fclose(fp);
 }
 
@@ -328,7 +348,7 @@ static void handle_client(int cfd) {
             "\"dave_version\":%u,\"viewer_count\":%u,"
             "\"video_frames\":%llu,\"video_keyframes\":%llu,\"video_bytes\":%llu,"
             "\"audio_packets\":%llu,\"audio_bytes\":%llu,"
-            "\"live_video_kbps\":%u,\"live_fps\":%u,\"vc_bridge_ready\":%s}",
+            "\"live_video_kbps\":%u,\"live_fps\":%u,\"vc_bridge_ready\":%s,\"home_stream\":%s}",
             DNG_VERSION_FULL, st.gw_connected ? "true" : "false", st.username, st.user_id,
             st.guild_id, st.channel_id, st.in_voice ? "true" : "false",
             st.game_title_id, st.game_title,
@@ -340,7 +360,8 @@ static void handle_client(int cfd) {
             (unsigned long long)st.video_bytes,
             (unsigned long long)st.audio_packets,
             (unsigned long long)st.audio_bytes,
-            st.live_video_kbps, st.live_fps, st.vc_bridge_ready ? "true" : "false");
+            st.live_video_kbps, st.live_fps, st.vc_bridge_ready ? "true" : "false",
+            stream_gw_get_home_stream() ? "true" : "false");
         send_http(cfd, 200, "application/json", json_buf, (size_t)jlen);
     } else if (strncmp(path, "/api/toggle", 11) == 0) {
         stream_status_t st;
@@ -359,6 +380,13 @@ static void handle_client(int cfd) {
             const char *resp = (rc == 0) ? "{\"ok\":true,\"action\":\"start\"}" : "{\"ok\":false}";
             send_http(cfd, 200, "application/json", resp, strlen(resp));
         }
+    } else if (strcmp(method, "POST") == 0 && strncmp(path, "/api/home_stream?", 17) == 0) {
+        int on = parse_qparam(path, "on", 0) ? 1 : 0;
+        stream_gw_set_home_stream(on);
+        home_stream_save_cfg(on);
+        char resp[48];
+        int rlen = snprintf(resp, sizeof(resp), "{\"ok\":true,\"home_stream\":%s}", on ? "true" : "false");
+        send_http(cfd, 200, "application/json", resp, (size_t)rlen);
     } else if (strncmp(path, "/api/preset", 11) == 0) {
         int p = (int)parse_qparam(path, "i", 99);
         if (p == 99) p = (g_preset_idx + 1) % 5;
@@ -465,7 +493,8 @@ static void handle_client(int cfd) {
     close(cfd);
 }
 
-int stream_http_run(uint16_t port, volatile int *stop_flag) {
+/* Open the listening socket; -1 on failure (errno set). */
+static int http_listen(uint16_t port) {
     int sfd = socket(AF_INET, SOCK_STREAM, 0);
     if (sfd < 0) return -1;
     int one = 1;
@@ -488,23 +517,68 @@ int stream_http_run(uint16_t port, volatile int *stop_flag) {
         }
         usleep(100000);
     }
-    if (!bound) {
-        slog("[http] bind(:%u) failed: errno=%d\n", (unsigned)port, errno);
+    if (!bound || listen(sfd, 8) != 0) {
+        int e = errno;
         close(sfd);
+        errno = e;
         return -1;
     }
-    if (listen(sfd, 8) != 0) {
-        close(sfd);
+    return sfd;
+}
+
+int stream_http_run(uint16_t port, volatile int *stop_flag) {
+    int sfd = http_listen(port);
+    if (sfd < 0) {
+        slog("[http] listen on :%u failed: errno=%d\n", (unsigned)port, errno);
         return -1;
     }
     slog("[http] Go Live Web UI listening on http://0.0.0.0:%u/\n", (unsigned)port);
+    home_stream_load_cfg();
 
+    /* The PS5 can abort the listening socket when the network drops, which
+     * left the web UI refusing connections until the payload was restarted.
+     * Watch for that and open a new listener. */
+    int accept_fails = 0;
+    int idle_polls = 0;
     while (!(*stop_flag)) {
         struct pollfd pfd = { .fd = sfd, .events = POLLIN, .revents = 0 };
         int pr = poll(&pfd, 1, 500);
-        if (pr <= 0) continue;
-        int cfd = accept(sfd, NULL, NULL);
-        if (cfd >= 0) handle_client(cfd);
+        int err = errno;
+        int broken = 0;
+        if (pr < 0) {
+            broken = (err != EINTR);
+        } else if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            broken = 1;
+        } else if (pr > 0) {
+            idle_polls = 0;
+            int cfd = accept(sfd, NULL, NULL);
+            err = errno;
+            if (cfd >= 0) {
+                accept_fails = 0;
+                handle_client(cfd);
+            } else if (err != EINTR && err != EAGAIN && err != EWOULDBLOCK) {
+                broken = (++accept_fails >= 5);
+            }
+        } else if (++idle_polls >= 10) {
+            /* Every ~5 s with no traffic, check the socket is still listening. */
+            idle_polls = 0;
+            int acc = 0;
+            socklen_t alen = sizeof(acc);
+            if (getsockopt(sfd, SOL_SOCKET, SO_ACCEPTCONN, &acc, &alen) != 0 || !acc) {
+                err = errno;
+                broken = 1;
+            }
+        }
+        if (!broken) continue;
+
+        slog("[http] listener failed (errno=%d revents=%#x) -> reopening :%u\n",
+             err, (unsigned)pfd.revents, (unsigned)port);
+        close(sfd);
+        while (!(*stop_flag) && (sfd = http_listen(port)) < 0) sleep(1);
+        if (sfd < 0) return 0;
+        accept_fails = 0;
+        idle_polls = 0;
+        slog("[http] Go Live Web UI listening again on :%u\n", (unsigned)port);
     }
 
     close(sfd);

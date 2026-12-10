@@ -82,11 +82,15 @@ struct stream_avcap {
     float pcm_ring[4096 * 2];
     size_t pcm_frames;
     OpusEncoder *opus;
+
+    /* SceAvCapture's own Opus encoder (OpenAudio format 2) */
+    int server_opus;        /* ah delivers Opus packets */
+    int server_opus_failed; /* format 2 rejected or not Opus: use PCM + libopus */
+    int server_opus_logged;
 };
 
 static inline void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 static inline void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
-static inline uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static inline uint64_t get64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
 int stream_avcap_global_init(void) {
@@ -290,7 +294,11 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     memcpy(blk + 0x198 + delta, c->enc_mem, 0x50);
     put64(blk + 0x1e8 + delta, 8);
     put32(blk + 0x2a0 + delta, vout_mode);
-    put32(blk + 0x2a4 + delta, (vout_mode & 1) ? 5 : ((vout_mode & 2) ? 7 : 1));
+    /* Video source: 1/5/7 capture the game layer only (system UI is black);
+     * the next value (2/6/8) captures the whole screen, Home included. */
+    uint32_t vsource = (vout_mode & 1) ? 5u : ((vout_mode & 2) ? 7u : 1u);
+    if (cfg->full_screen) vsource++;
+    put32(blk + 0x2a4 + delta, vsource);
     blk[0x2b4 + delta] = 1;
 
     rc = g_av.OpenVideo(&c->vh, blk, 0);
@@ -317,8 +325,8 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     c->abuf = aligned_alloc(64, c->acap);
     if (!c->vbuf || !c->abuf) goto fail;
 
-    slog("[avcap] opened %ux%u@%u %u bps (vh=%#lx ah=%#lx opus=%p)\n",
-         cfg->width, cfg->height, fps_num, bitrate,
+    slog("[avcap] opened %ux%u@%u %u bps source=%u (vh=%#lx ah=%#lx opus=%p)\n",
+         cfg->width, cfg->height, fps_num, bitrate, vsource,
          (unsigned long)c->vh, (unsigned long)c->ah, (void *)c->opus);
     return c;
 
@@ -327,15 +335,23 @@ fail:
     return NULL;
 }
 
-/* OpenAudio: profile 5 (share ring), format 0 (48kHz stereo float32 PCM).
- * On the Home screen OpenAudio returns 0x81950008 (busy) until a game runs. */
-static int open_audio(stream_avcap_t *c) {
+#define AVCAP_ERR_BUSY ((int)0x81950008)
+#define AVCAP_AUDIO_PCM  0u /* 48 kHz stereo float32 PCM */
+#define AVCAP_AUDIO_OPUS 2u /* SceAvCapture encodes Opus: 48 kHz stereo, 20 ms frames */
+
+/* OpenAudio on profile 5 (share ring) + Start. */
+static int open_audio_fmt(stream_avcap_t *c, uint32_t format, uint64_t *out_ah) {
     uint8_t ap[0x38] = {0};
     put64(ap + 0x00, 0x38);
     put64(ap + 0x08, 0x18);
     put32(ap + 0x10, 0);
     put32(ap + 0x14, 5);
-    put32(ap + 0x18, 0);
+    put32(ap + 0x18, format);
+    if (format == AVCAP_AUDIO_OPUS) {
+        put32(ap + 0x1c, RA_FID_SCREEN_SHARE); /* feature id for the encoder registration */
+        put32(ap + 0x28, c->cfg.audio_bps ? c->cfg.audio_bps : 128000u);
+        put32(ap + 0x30, 0);                   /* 960-sample frames */
+    }
     uint64_t ah = 0;
     int rc = g_av.OpenAudio(&ah, ap, 0);
     if (rc < 0) return rc;
@@ -344,8 +360,34 @@ static int open_audio(stream_avcap_t *c) {
         g_av.Close(ah);
         return rc;
     }
+    *out_ah = ah;
+    return 0;
+}
+
+/* Prefers SceAvCapture's Opus encoder and falls back to PCM + libopus.
+ * On the Home screen OpenAudio returns 0x81950008 (busy) until a game runs. */
+static int open_audio(stream_avcap_t *c) {
+    uint64_t ah = 0;
+    int rc;
+    if (!c->server_opus_failed) {
+        rc = open_audio_fmt(c, AVCAP_AUDIO_OPUS, &ah);
+        if (rc == 0) {
+            c->ah = ah;
+            c->a_started = 1;
+            c->server_opus = 1;
+            slog("[avcap] audio: SceAvCapture Opus encoder (%u bps)\n",
+                 c->cfg.audio_bps ? c->cfg.audio_bps : 128000u);
+            return 0;
+        }
+        if (rc == AVCAP_ERR_BUSY) return rc; /* no game yet: retry Opus later */
+        slog("[avcap] audio: Opus format rejected (%#x), using PCM + libopus\n", rc);
+        c->server_opus_failed = 1;
+    }
+    rc = open_audio_fmt(c, AVCAP_AUDIO_PCM, &ah);
+    if (rc < 0) return rc;
     c->ah = ah;
     c->a_started = 1;
+    c->server_opus = 0;
     if (!c->opus) {
         int oerr = 0;
         c->opus = opus_encoder_create(48000, 2, OPUS_APPLICATION_AUDIO, &oerr);
@@ -412,9 +454,15 @@ int stream_avcap_read_video(stream_avcap_t *c,
     }
     if (n < 0) return n;
 
-    int key = (get32(info + 0x14) != 0);
-    if (!key && n >= 5 && c->vbuf[0] == 0 && c->vbuf[1] == 0 && c->vbuf[2] == 0 && c->vbuf[3] == 1) {
-        if ((c->vbuf[4] & 0x1f) == 5) key = 1;
+    /* Keyframe = the first slice NAL is IDR (type 5). The info flag at +0x14 is
+     * not reliable: on the full-screen source it was set on every frame. */
+    int key = 0;
+    for (int i = 0; i + 3 < n; i++) {
+        if (c->vbuf[i] == 0 && c->vbuf[i + 1] == 0 && c->vbuf[i + 2] == 1) {
+            int t = c->vbuf[i + 3] & 0x1f;
+            if (t == 5 || t == 1) { key = (t == 5); break; }
+            i += 2;
+        }
     }
     if (is_keyframe) *is_keyframe = key;
     if (pts_us) *pts_us = get64(info + 0x00);
@@ -435,9 +483,39 @@ int stream_avcap_read_video(stream_avcap_t *c,
     return (int)(pos + (size_t)n);
 }
 
+/* A SceAvCapture Opus packet must be one CELT-only frame (TOC config 16..31,
+ * frame-count code 0). Anything else falls back to PCM + libopus. */
+static int read_server_opus(stream_avcap_t *c, uint8_t *out, size_t out_cap) {
+    uint8_t ainfo[0x10] = {0};
+    int n = g_av.ReadAudio(c->ah, c->abuf, c->acap, ainfo, 0 /* blocking */);
+    if (n < 0) return n;
+    if (c->server_opus_logged < 3) {
+        c->server_opus_logged++;
+        slog("[avcap] opus pkt n=%d head=%02x %02x %02x %02x info=%016llx %016llx\n", n,
+             n > 0 ? c->abuf[0] : 0, n > 1 ? c->abuf[1] : 0, n > 2 ? c->abuf[2] : 0, n > 3 ? c->abuf[3] : 0,
+             (unsigned long long)get64(ainfo), (unsigned long long)get64(ainfo + 8));
+    }
+    int ok = (n > 0 && (size_t)n <= out_cap && n <= 1275 &&
+              (c->abuf[0] >> 3) >= 16 && (c->abuf[0] & 3) == 0);
+    if (!ok) {
+        slog("[avcap] audio: SceAvCapture packet is not a single Opus frame (n=%d), using PCM + libopus\n", n);
+        g_av.Stop(c->ah);
+        g_av.Close(c->ah);
+        c->ah = 0;
+        c->a_started = 0;
+        c->server_opus = 0;
+        c->server_opus_failed = 1;
+        return 0; /* the audio pump reopens via stream_avcap_ensure_audio */
+    }
+    memcpy(out, c->abuf, (size_t)n);
+    return n;
+}
+
 int stream_avcap_read_audio_opus(stream_avcap_t *c,
                                  uint8_t *out, size_t out_cap) {
-    if (!c || !c->a_started || !c->opus) return -1;
+    if (!c || !c->a_started) return -1;
+    if (c->server_opus) return read_server_opus(c, out, out_cap);
+    if (!c->opus) return -1;
 
     while (c->pcm_frames < 960) {
         uint8_t ainfo[0x10] = {0};

@@ -549,8 +549,9 @@ static void dlog(const char *fmt, ...) {
     char buf[512];
     va_list ap;
     va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
+    int len = vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
+    if (len >= (int)sizeof(buf)) buf[sizeof(buf) - 2] = '\n'; /* keep the line break when cut */
     char safe[512];
     log_redact(buf, safe, sizeof(safe));   /* klog is readable by any debugger client */
     klog_printf("[discord-ng] %s", safe);

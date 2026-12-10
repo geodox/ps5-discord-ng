@@ -13,6 +13,10 @@
 #include <sys/types.h>
 
 extern int sceKernelGetAppInfo(pid_t pid, void *info);
+#include <ps5/kernel.h>
+#include <unistd.h>
+extern int sceKernelLoadStartModule(const char *path, size_t args, const void *argp,
+                                    uint32_t flags, const void *opts, int *res);
 
 static int json_extract_str_after(const char *p, const char *key, char *out, size_t cap) {
     char pat[64];
@@ -119,7 +123,8 @@ static int is_game_tid_at(const uint8_t *p) {
     return (p[9] == '\0');
 }
 
-int presence_detect_game(char *tid_out, size_t tid_cap, char *name_out, size_t name_cap) {
+int presence_detect_game(char *tid_out, size_t tid_cap, char *name_out, size_t name_cap,
+                         uint32_t *app_id_out) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0 };
     size_t sz = 0;
     if (sysctl(mib, 4, NULL, &sz, NULL, 0) < 0 || !sz) return 0;
@@ -146,6 +151,7 @@ int presence_detect_game(char *tid_out, size_t tid_cap, char *name_out, size_t n
                             tid[9] = '\0';
                             snprintf(tid_out, tid_cap, "%s", tid);
                             lookup_game_name(tid, name_out, name_cap);
+                            if (app_id_out) memcpy(app_id_out, raw, 4); /* app_info +0x00 = app id */
                             found = 1;
                             break;
                         }
@@ -160,6 +166,24 @@ int presence_detect_game(char *tid_out, size_t tid_cap, char *name_out, size_t n
     if (!found) {
         if (tid_cap) tid_out[0] = '\0';
         if (name_cap) name_out[0] = '\0';
+        if (app_id_out) *app_id_out = 0;
     }
     return found;
+}
+
+uint32_t presence_focused_app_id(void) {
+    static int (*get_focus)(void *out16) = NULL;
+    static int tried = 0;
+    if (!tried) {
+        tried = 1;
+        int res = 0;
+        int h = sceKernelLoadStartModule("/system/common/lib/libSceSystemService.sprx", 0, NULL, 0, NULL, &res);
+        if (h >= 0) /* sceSystemServiceGetAppFocusedAppStatus */
+            get_focus = (int (*)(void *))kernel_dynlib_resolve(getpid(), (uint32_t)h, "xjE7xLfrLUk");
+    }
+    uint8_t st[32] = {0}; /* 16 bytes used; +0x00 = focused app id */
+    if (!get_focus || get_focus(st) != 0) return 0;
+    uint32_t id;
+    memcpy(&id, st, 4);
+    return id;
 }
