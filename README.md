@@ -1,23 +1,22 @@
 <div align="center">
 
-![ps5-discord-ng — No-PSN Discord voice chat & native 1080p60 Go Live on PS5](assets/readme-banner.png)
+![ps5-discord-ng — No-PSN Discord voice chat and native 1080p60 Go Live on PS5](assets/readme-banner.png)
 
 # ps5-discord-ng
 
-### Discord on PS5, unchained.
+**Discord Game Base voice chat and native 1080p60 Go Live streaming for PS5.**
 
-**One ELF. No PSN. Full Game Base voice + native 1080p60 Go Live.**
-
-Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds hardware-accelerated **1080p60 Go Live** streaming with full **DAVE E2EE** — **without PSN**, **without country restrictions**, and **without 13.60 age-assurance gating**. Everything runs in memory; nothing on disk is patched, and a reboot returns the console to stock.
+No PSN account, no PC, no capture card, no region checks, and no 13.60 age-assurance gate.
+Everything runs in memory from a single ELF payload — a reboot returns your console to stock.
 
 [![PS5](https://img.shields.io/badge/Platform-PlayStation%205-174B91?style=for-the-badge)](#before-installing)
 [![Firmware](https://img.shields.io/badge/Firmware-11.20%20%7C%2011.60%20%7C%2012.xx%20%7C%2013.xx-168E78?style=for-the-badge)](#before-installing)
-[![DAVE E2EE](https://img.shields.io/badge/Voice%20%26%20Stream-DAVE%20E2EE-5865F2?style=for-the-badge)](#native-1080p60-go-live-streaming)
+[![DAVE E2EE](https://img.shields.io/badge/Voice%20%26%20Stream-DAVE%20E2EE-5865F2?style=for-the-badge)](#go-live-streaming)
 [![MIT License](https://img.shields.io/badge/License-MIT-556477?style=for-the-badge)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VEAsPEMkYg)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/geodox)
 
-[**Before Installing**](#before-installing) · [**Installing & Sign-In**](#installing--first-time-sign-in) · [**Voice Overlay**](#native-voice-overlay) · [**Native Go Live**](#native-1080p60-go-live-streaming) · [**FAQ**](#faq)
+[**Before Installing**](#before-installing) · [**Installation**](#installation) · [**Voice Overlay**](#voice-overlay) · [**Go Live**](#go-live-streaming) · [**FAQ**](#faq)
 
 </div>
 
@@ -26,121 +25,119 @@ Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds
 ## Before Installing
 
 > [!IMPORTANT]
-> **Your PS5 local user must be offline-activated and fake-signed-in first** (e.g. with [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator)) if it has never been signed into PSN — otherwise PS5 hides the **Game Base** panel completely.
+> **Offline-activate and fake-sign-in your PS5 user first** (for example with [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator)) if that user has never signed into PSN. Otherwise the PS5 hides the **Game Base** panel completely.
 
-- **Supported firmware: PS5 11.20, 11.60, 12.xx, and 13.xx.** On any other firmware, `ps5-discord-ng.elf` exits cleanly without patching any process.
-- A PS5 with a homebrew environment and a way to load an ELF payload (`elfldr`, autoloader, etc.) is required.
-- **No PC, no capture card, and no PSN account required.** Everything — Remote Auth QR sign-in, DAVE E2EE voice, hardware H.264/Opus Go Live encoding, and the native PS5 Voice Chat panel button — lives inside the single `ps5-discord-ng.elf` payload.
-- **Compatible with [ps5-wh-widgets](https://github.com/geodox/ps5-wh-widgets):** both payloads share `libhermes`'s `evaluateJavaScript` hook cleanly via chaining in any load order.
+- **Supported firmware:** PS5 **11.20**, **11.60**, **12.xx**, and **13.xx**. On any other firmware, `ps5-discord-ng.elf` exits cleanly without changing anything.
+- **Requirements:** A homebrew-enabled PS5 with a payload loader (`elfldr`, autoloader, etc.).
+- **Compatibility:** Works alongside [ps5-wh-widgets](https://github.com/geodox/ps5-wh-widgets) in any load order.
 
-## Installing & First-Time Sign-In
+---
 
-There is nothing else to install: `ps5-discord-ng.elf` patches `SceShellUI` and `ScePartyDaemon` in memory and stays resident to watch `SceDiscordDaemon`, serve the local Go Live control API (`:8099`), and stream when you go live. A reboot removes all hooks cleanly.
+## Installation
 
-### Install with Payload Manager (recommended)
+### Payload Manager (recommended)
 
-[PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) installs `ps5-discord-ng` from our catalog and shows when a new release is out, so updating is one click.
+[PS5 Payload Manager](https://github.com/itsPLK/ps5-payload-manager) installs `ps5-discord-ng` from our catalog and lets you update in one click.
 
-1. Open Payload Manager, then **Settings** (gear icon) > **Manage Sources**.
-2. Choose **Add Source**, paste this URL, then press **Add**:
+1. Open Payload Manager and go to **Settings** (gear icon) → **Manage Sources**.
+2. Select **Add Source**, paste this URL, and press **Add**:
 
    ```text
    https://raw.githubusercontent.com/geodox/geodox-payloads/main/repo.json
    ```
 
 3. Find **ps5-discord-ng** in the **geodox** source, then install and run it.
-4. When an update is available, install it from Payload Manager and run it. The new copy stops the running one itself.
+4. When a new release is out, install and run it from Payload Manager — it stops the old copy automatically.
 
-### Install manually
+### Manual install
 
-Download the latest `ps5-discord-ng.elf` from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) and send or autoload it with your payload loader (`elfldr` on port `9021` recommended). Repeat this for each update.
+Download the latest `ps5-discord-ng.elf` from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) and send or autoload it with your payload loader (`elfldr` on port `9021` recommended). Repeat this to update.
 
 ### First-time sign-in
 
-1. On first run (no saved credentials), the PS5 shows a system notification:
+1. On first run, the PS5 shows a notification:
 
    ```text
    Discord NG: Open http://<ps5-ip>:8099 to sign in
    ```
 
-2. Open that URL on your phone or browser:
-   - Scan the **Discord QR code** (rendered locally as SVG on the PS5) or tap **Open in Discord App** on your phone and confirm login — powered by Discord Remote Auth v2 (`wss://remote-auth-gateway.discord.gg/?v=2`) with RSA-2048 OAEP-SHA256 running directly on the PS5 via `libSceLibreSsl3.sprx`.
-   - **Use the QR code.** Pasting a token copied from a browser can get your Discord account disabled for "suspicious activity": Discord sees the same session used from two places at once. The collapsible **Manual token** fallback is only for when QR sign-in keeps failing, and it asks you to confirm that risk before it saves.
-3. Your token is encrypted at rest in `/data/discord-ng/vault.bin` (`0600`) using **AES-256-GCM** with a console-bound key derived from the PS5's `OpenPsId` + random salt.
-4. **Sign out and back in once** on your PS5 (while `ps5-discord-ng.elf` stays running) so the native **Go Live** button appears in the Discord Voice Chat panel, then open **Game Base → Discord** and join any voice channel!
+2. Open that URL on your phone or computer, then scan the **Discord QR code** (or tap **Open in Discord App** on your phone) and confirm login.
+3. Your credentials are saved encrypted on the console at `/data/discord-ng/vault.bin`.
+4. **Sign out and back in once** on your PS5 while `ps5-discord-ng.elf` stays running so the **Go Live** button appears in the Discord Voice Chat panel. Then open **Game Base → Discord** and join a voice channel.
 
-> [!TIP]
-> To re-authenticate later, create an empty `/data/discord-ng/reauth` file (or delete `/data/discord-ng/vault.bin`) and re-run `ps5-discord-ng.elf`.
+> [!WARNING]
+> **Use the QR code to sign in.** Pasting a token copied from a browser can get your Discord account disabled for "suspicious activity", because Discord sees the same session active in two places at once. The collapsible **Manual token** option is only a fallback if QR sign-in keeps failing, and asks you to confirm that risk before saving.
 
-## 🚀 What Powers ps5-discord-ng
+**Re-authenticating later:** Create an empty `/data/discord-ng/reauth` file (or delete `/data/discord-ng/vault.bin`) and re-run `ps5-discord-ng.elf`.
 
-### Native Game Base Discord (No PSN)
+---
 
-Hooks `Sce.Vsh.DiscordAccessor.dll.sprx` (`SceShellUI`), `ScePartyDaemon` (`NPXS40109`), and `libdiscord.sprx` (`SceDiscordDaemon`) in memory to unlock Sony's native Discord Game Base UI without PSN sign-in, region checks, or 13.60 age-assurance gates, and patches `libdiscord.sprx + 0xd6997` (`max_dave_protocol_version = 1`) for modern DAVE E2EE voice servers.
+## Features
 
-<div align="center">
+### Game Base Discord
 
-![PS5 Game Base Discord](assets/discord-gamebase.jpg)
-
-</div>
-
-### Native Voice Overlay
-
-Shows your voice channel on screen over games and the Home screen: who is in the channel, who is speaking, who is muted, a **LIVE** badge while you stream, and popups for new chat messages. Turn it on or off, show or hide yourself, toggle chat popups, and pick the screen corner from `http://<ps5-ip>:8099/`.
+Unlocks Sony's native Discord Game Base voice chat without PSN sign-in, region restrictions, or the 13.60 age-assurance gate, with DAVE end-to-end encryption for modern Discord voice servers.
 
 <div align="center">
-
-![Discord voice overlay on the PS5 Home screen, with a LIVE badge, voice members and a chat popup](assets/voice-overlay.jpg)
-
+<img src="assets/discord-gamebase.jpg" alt="PS5 Game Base Discord" width="760">
 </div>
 
-### Native 1080p60 Go Live Streaming
+### Voice Overlay
 
-Stream your PS5 gameplay directly to any Discord voice channel **while staying in PS5 Game Base voice chat at the same time** — controlled straight from a native **Go Live** button inside the PS5 **Discord Voice Chat** panel (injected into `NPXS40036` via a tiny Hermes HBC delta, leaving `NPXS40003` untouched):
+Shows your active voice channel on screen over games and the Home screen: who is in the channel, who is speaking, who is muted, a **LIVE** badge while you stream, and popups for new chat messages. Turn it on or off, show or hide yourself, toggle chat popups, and pick a screen corner at `http://<ps5-ip>:8099/`.
+
+<div align="center">
+<img src="assets/voice-overlay.jpg" alt="Discord voice overlay on the PS5 Home screen, with a LIVE badge, voice members and a chat popup" width="760">
+</div>
+
+### Go Live Streaming
+
+Stream your PS5 gameplay to any Discord voice channel **while staying in Game Base voice chat at the same time**, right from a native **Go Live** button in the PS5 **Discord Voice Chat** panel.
 
 <div align="center">
 <table><tr>
 <td width="50%"><img src="assets/voice-panel-go-live.png" alt="Discord Voice Chat panel — Go Live button" width="100%"></td>
 <td width="50%"><img src="assets/voice-panel-live.png" alt="Discord Voice Chat panel — Live on Discord" width="100%"></td>
 </tr><tr>
-<td align="center"><sub>Go Live button in the native Voice Chat panel</sub></td>
-<td align="center"><sub>Active stream with live green indicator</sub></td>
+<td align="center"><sub>Go Live button in the Voice Chat panel</sub></td>
+<td align="center"><sub>Active stream with live indicator</sub></td>
 </tr></table>
 </div>
 
-- **Hardware-encoded H.264 + 48 kHz stereo Opus:** captures directly from `libSceAvcap2` + `ResourceArbitrator` (presets: **720p30**, **720p30 at 2.5 Mbps** for weak Wi-Fi, **720p60**, **1080p30**, **1080p60** up to 10 Mbps) with zero PC or capture card.
-- **Full DAVE E2EE:** built-in `libdave` + `mlspp` + BoringSSL MLS session encryption on top of `aead_aes256_gcm_rtpsize` UDP transport with RTCP PLI/FIR keyframe recovery.
-- **Simultaneous Game Base Voice + Go Live:** bridges `OP 18 / 19 / 21 / 22` signaling over `SceDiscordDaemon`'s live gateway socket so your PS5 voice call stays connected while you stream.
-- **Auto-pause on game close:** sends `OP 22 STREAM_SET_PAUSED` when a game closes and automatically resumes with a fresh keyframe when another game starts.
-- **Optional Home screen streaming:** turn on **Stream Home Screen** (Voice Chat panel or web UI) to show the PS5 menus when no game is running, and the Control Center or Home when you open them over a game. Off by default; there is no audio on Home while no game is running.
-- **Auto-reconnect:** if the stream connection drops (Wi-Fi hiccup, network change), Go Live reconnects by itself, up to 5 attempts. Rest mode ends the stream and hides the game from your Discord status until you wake the console.
-- **Live Voice Chat panel controls + web fallback:** toggle **Go Live / Stop Go Live**, view live status & viewer count, and switch **Stream Quality** right from the PS5 Voice Chat panel — or from any browser at `http://<ps5-ip>:8099/`.
+- **Hardware-encoded video & audio:** Captures H.264 video and 48 kHz stereo Opus audio directly on the PS5. Quality presets: **720p30**, **720p30 (2.5 Mbps)** for weak Wi-Fi, **720p60**, **1080p30**, and **1080p60** (up to 10 Mbps).
+- **DAVE E2EE:** Full end-to-end encryption for voice and Go Live streams.
+- **Auto-pause between games:** Pauses the stream when a game closes and resumes automatically when you launch another game.
+- **Stream Home Screen (optional):** Enable **Stream Home Screen** from the Voice Chat panel or web UI to show PS5 menus when no game is running, and the Control Center or Home menu when opened over a game. Off by default; there is no audio on Home while no game is running.
+- **Auto-reconnect & Rest Mode:** Reconnects automatically (up to 5 attempts) if the connection drops. Rest Mode ends the stream and hides the game from your Discord status until you wake the console.
+- **Console & web controls:** Toggle **Go Live / Stop Go Live**, check live status and viewer count, and change **Stream Quality** in the Voice Chat panel or from any browser at `http://<ps5-ip>:8099/`.
+
+---
 
 ## FAQ
 
 > [!IMPORTANT]
-> Before opening an issue, make sure you are running the **latest build** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) and grab your log file from **`http://<ps5-ip>:8099/api/log`** (or via FTP at `/data/discord-ng/discord-ng.log`). Bug reports without `discord-ng.log` cannot be diagnosed.
+> Before opening an issue, update to the **latest build** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) and grab your log file from **`http://<ps5-ip>:8099/api/log`** (or via FTP at `/data/discord-ng/discord-ng.log`). Bug reports without `discord-ng.log` cannot be diagnosed.
 
 <details>
 <summary><b>Why is there no "Go Live" button in the Voice Chat panel?</b></summary>
 
-1. **Update to the latest release** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) — older builds used static per-firmware HBC deltas and missed consoles with different Sony RNPS/CDN revisions of `NPXS40036.hbc`. Current releases patch `NPXS40036.hbc` dynamically on-console.
-2. **Sign out and back in once** on your PS5 while `ps5-discord-ng.elf` is running so `SceShellUI` reloads `NPXS40036.hbc` through our hook.
+1. **Update to the latest release** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) — older builds missed consoles with different UI revisions; current releases patch dynamically on-console.
+2. **Sign out and back in once** on your PS5 while `ps5-discord-ng.elf` is running so the Voice Chat panel reloads.
 3. **Check `discord-ng.log`** for `[hermes_ui] DYNAMICALLY PATCHED NPXS40036`.
-4. **Web fallback:** You can always start/stop Go Live and change stream quality from any phone or PC browser at `http://<ps5-ip>:8099/`.
+4. **Web fallback:** You can always start or stop Go Live and change stream quality from any phone or PC browser at `http://<ps5-ip>:8099/`.
 
 </details>
 
 <details>
 <summary><b>QR sign-in asks for a CAPTCHA. What do I do?</b></summary>
 
-- Discord occasionally asks for a CAPTCHA on Remote Auth QR logins (especially on VPNs, new IPs, or repeated login attempts). Since 26.12.4a-beta the setup page shows the CAPTCHA right there: solve it and sign-in continues.
-- If the CAPTCHA doesn't load, check that the device showing the setup page can reach `hcaptcha.com`, then click **Refresh QR**.
-- Older releases stop with `Error: Discord requested CAPTCHA (HTTP/1.1 400 Bad Request)`. Update, or try the QR code again later, ideally off VPN.
-- **Warning:** a manual token can get your Discord account disabled. At least one tester's account was disabled for "suspicious activity" after pasting a browser token. Use it only as a last resort, and at your own risk.
-- Expand **Or paste token manually** right below the QR code on `http://<ps5-ip>:8099/`:
+- Discord occasionally asks for a CAPTCHA on QR logins (especially on VPNs, new IPs, or repeated attempts). Since 26.12.4a-beta, the setup page shows the CAPTCHA directly: solve it and sign-in continues.
+- If the CAPTCHA does not load, make sure the device viewing the setup page can reach `hcaptcha.com`, then click **Refresh QR**.
+- Older releases stop with `Error: Discord requested CAPTCHA (HTTP/1.1 400 Bad Request)`. Update, or try the QR code again later off VPN.
+- **Warning:** Pasting a manual token can get your Discord account disabled. At least one tester's account was disabled for "suspicious activity" after pasting a browser token. Use it only as a last resort, and at your own risk.
+- To use the manual fallback, expand **Or paste token manually** below the QR code on `http://<ps5-ip>:8099/`:
   1. Open [discord.com/app](https://discord.com/app) in a desktop browser and sign in.
-  2. Open **DevTools (`F12`) → Network**, filter by `api`, and click any request to `discord.com/api/...`.
+  2. Open **DevTools (<kbd>F12</kbd>) → Network**, filter by `api`, and click any request to `discord.com/api/...`.
   3. Copy the **`Authorization`** request header value and paste it into the manual token field on `http://<ps5-ip>:8099/`.
 - Treat your token like a password — **never** post it in GitHub issues or public chats.
 
@@ -149,10 +146,10 @@ Stream your PS5 gameplay directly to any Discord voice channel **while staying i
 <details>
 <summary><b>Voice chat is stuck on "Switching...", "Joining voice chat..." or "Starting voice chat...". How do I fix it?</b></summary>
 
-1. **Make sure `ps5-discord-ng.elf` is still running** — it stays resident in the background to patch `libdiscord.sprx` (DAVE E2EE) whenever `SceDiscordDaemon` spawns. If it was killed or didn't stay resident, Discord rejects the voice connection.
-2. **Update to the latest release** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) — includes the 25 ms daemon watcher and bridge recovery fixes.
-3. **Check DNS / network blockers** — make sure your DNS, router, or PSN blocker is **not** blocking `discord.com`, `*.discord.gg`, or `*.discord.media`.
-4. **Check your PS5 date & time** — a wrong system date/year can break TLS and voice handshakes.
+1. **Make sure `ps5-discord-ng.elf` is still running** — it stays resident in the background to apply DAVE E2EE support whenever the voice service starts. If it was killed or stopped, Discord rejects the voice connection.
+2. **Update to the latest release** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) — includes the daemon watcher and recovery fixes.
+3. **Check DNS and network blockers** — make sure your DNS, router, or PSN blocker is **not** blocking `discord.com`, `*.discord.gg`, or `*.discord.media`.
+4. **Check your PS5 date and time** — a wrong system date or year breaks TLS and voice handshakes.
 5. Still stuck? Open a [Bug Report](https://github.com/geodox/ps5-discord-ng/issues/new/choose) and attach `/data/discord-ng/discord-ng.log`.
 
 </details>
@@ -161,7 +158,7 @@ Stream your PS5 gameplay directly to any Discord voice channel **while staying i
 <summary><b>Game Base doesn't appear, or it shows "Sign in" or a network error. What's wrong?</b></summary>
 
 - Your local PS5 user must be **offline-activated and fake-signed-in** first if it has never signed into PSN; otherwise PS5 hides Game Base completely. Use [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator) for both.
-- **Already activated and fake-signed-in, but Game Base still shows "Sign in":** your DNS is not blocking the Sony server that verifies the sign-in. This usually means your router or ISP is overriding the DNS server set on the PS5. Make sure the PS5's DNS requests actually reach your blocking DNS: turn off DNS override or DNS hijacking on your router, or use a DNS server your ISP can't intercept.
+- **Already activated and fake-signed-in, but Game Base still shows "Sign in":** your DNS is not blocking the Sony server that verifies the sign-in. This usually means your router or ISP is overriding the DNS set on the PS5. Turn off DNS override or DNS hijacking on your router, or use a DNS server your ISP cannot intercept.
 
 </details>
 
@@ -205,7 +202,9 @@ assets/         README banner and on-console screenshots
 
 </details>
 
-## ❤️ Credits
+---
+
+## Credits
 
 - **PS5 homebrew community** — [ps5-payload-sdk](https://github.com/ps5-payload-dev/ps5-payload-sdk) and the toolchain this project builds with.
 - **Discord** — open-source [libdave](https://github.com/discord/libdave) (DAVE E2EE protocol) and [mlspp](https://github.com/cisco/mlspp).
