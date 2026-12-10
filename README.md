@@ -11,7 +11,7 @@
 Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds hardware-accelerated **1080p60 Go Live** streaming with full **DAVE E2EE** — **without PSN**, **without country restrictions**, and **without 13.60 age-assurance gating**. Everything runs in memory; nothing on disk is patched, and a reboot returns the console to stock.
 
 [![PS5](https://img.shields.io/badge/Platform-PlayStation%205-174B91?style=for-the-badge)](#before-installing)
-[![Firmware](https://img.shields.io/badge/Firmware-11.20%20%7C%2011.60%20%7C%2012.xx%20%7C%2013.xx-168E78?style=for-the-badge)](#testing-and-current-status)
+[![Firmware](https://img.shields.io/badge/Firmware-11.20%20%7C%2011.60%20%7C%2012.xx%20%7C%2013.xx-168E78?style=for-the-badge)](#before-installing)
 [![DAVE E2EE](https://img.shields.io/badge/Voice%20%26%20Stream-DAVE%20E2EE-5865F2?style=for-the-badge)](#native-1080p60-go-live-streaming)
 [![MIT License](https://img.shields.io/badge/License-MIT-556477?style=for-the-badge)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VEAsPEMkYg)
@@ -28,7 +28,7 @@ Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds
 > [!IMPORTANT]
 > **Your PS5 local user must be offline-activated and fake-signed-in first** (e.g. with [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator)) if it has never been signed into PSN — otherwise PS5 hides the **Game Base** panel completely.
 
-- **Supported firmware: PS5 11.20, 11.60, 12.xx, and 13.xx.** See [Testing and current status](#testing-and-current-status) for verification details.
+- **Supported firmware: PS5 11.20, 11.60, 12.xx, and 13.xx.** On any other firmware, `ps5-discord-ng.elf` exits cleanly without patching any process.
 - A PS5 with a homebrew environment and a way to load an ELF payload (`elfldr`, autoloader, etc.) is required.
 - **No PC, no capture card, and no PSN account required.** Everything — Remote Auth QR sign-in, DAVE E2EE voice, hardware H.264/Opus Go Live encoding, and the native PS5 Voice Chat panel button — lives inside the single `ps5-discord-ng.elf` payload.
 - **Compatible with [ps5-wh-widgets](https://github.com/geodox/ps5-wh-widgets):** both payloads share `libhermes`'s `evaluateJavaScript` hook cleanly via chaining in any load order.
@@ -71,26 +71,6 @@ Download the latest `ps5-discord-ng.elf` from [GitHub Releases](https://github.c
 
 > [!TIP]
 > To re-authenticate later, create an empty `/data/discord-ng/reauth` file (or delete `/data/discord-ng/vault.bin`) and re-run `ps5-discord-ng.elf`.
-
-## Testing And Current Status
-
-| Firmware | Game Base Voice (No-PSN + DAVE) | Native Voice Chat Panel Go Live (1080p60) | Status |
-| :--- | :--- | :--- | :--- |
-| **11.20** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **11.60** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **12.00** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **12.02** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **12.20** | Verified | Verified | Verified on-console. |
-| **12.40** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **12.60** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **12.70** | Verified | Verified | Verified on-console. |
-| **13.00** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **13.20** | Verified | Verified | Verified on-console. |
-| **13.40** | Verified | Verified | Verified on-console. |
-| **13.42** | Offsets verified | Dynamic on-console HBC patcher | Ready for on-console testing. |
-| **13.60** | Verified | Dynamic on-console HBC patcher | Voice + Go Live engine verified on-console. |
-
-On any unsupported firmware, `ps5-discord-ng.elf` aborts cleanly without patching any process.
 
 ## 🚀 What Powers ps5-discord-ng
 
