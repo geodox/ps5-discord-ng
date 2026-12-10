@@ -17,7 +17,7 @@ Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VEAsPEMkYg)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/geodox)
 
-[**Before Installing**](#before-installing) · [**Installing & Sign-In**](#installing--first-time-sign-in) · [**Troubleshooting**](#troubleshooting) · [**Native Go Live**](#native-1080p60-go-live-streaming) · [**Building**](#building-from-source)
+[**Before Installing**](#before-installing) · [**Installing & Sign-In**](#installing--first-time-sign-in) · [**FAQ**](#faq) · [**Voice Overlay**](#native-voice-overlay) · [**Native Go Live**](#native-1080p60-go-live-streaming)
 
 </div>
 
@@ -92,18 +92,24 @@ Download the latest `ps5-discord-ng.elf` from [GitHub Releases](https://github.c
 
 On any unsupported firmware, `ps5-discord-ng.elf` aborts cleanly without patching any process.
 
-## Troubleshooting
+## FAQ
 
 > [!IMPORTANT]
 > Before opening an issue, make sure you are running the **latest build** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) and grab your log file from **`http://<ps5-ip>:8099/api/log`** (or via FTP at `/data/discord-ng/discord-ng.log`). Bug reports without `discord-ng.log` cannot be diagnosed.
 
-### No "Go Live" button in the Voice Chat panel
+<details>
+<summary><b>Why is there no "Go Live" button in the Voice Chat panel?</b></summary>
+
 1. **Update to the latest release** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) — older builds used static per-firmware HBC deltas and missed consoles with different Sony RNPS/CDN revisions of `NPXS40036.hbc`. Current releases patch `NPXS40036.hbc` dynamically on-console.
 2. **Sign out and back in once** on your PS5 while `ps5-discord-ng.elf` is running so `SceShellUI` reloads `NPXS40036.hbc` through our hook.
 3. **Check `discord-ng.log`** for `[hermes_ui] DYNAMICALLY PATCHED NPXS40036`.
 4. **Web fallback:** You can always start/stop Go Live and change stream quality from any phone or PC browser at `http://<ps5-ip>:8099/`.
 
-### QR sign-in asks for a CAPTCHA
+</details>
+
+<details>
+<summary><b>QR sign-in asks for a CAPTCHA. What do I do?</b></summary>
+
 - Discord occasionally asks for a CAPTCHA on Remote Auth QR logins (especially on VPNs, new IPs, or repeated login attempts). Since 26.12.4a-beta the setup page shows the CAPTCHA right there: solve it and sign-in continues.
 - If the CAPTCHA doesn't load, check that the device showing the setup page can reach `hcaptcha.com`, then click **Refresh QR**.
 - Older releases stop with `Error: Discord requested CAPTCHA (HTTP/1.1 400 Bad Request)`. Update, or try the QR code again later, ideally off VPN.
@@ -114,21 +120,66 @@ On any unsupported firmware, `ps5-discord-ng.elf` aborts cleanly without patchin
   3. Copy the **`Authorization`** request header value and paste it into the manual token field on `http://<ps5-ip>:8099/`.
 - Treat your token like a password — **never** post it in GitHub issues or public chats.
 
-### Stuck on `"Switching..."`, `"Joining voice chat..."`, or `"Starting voice chat..."`
+</details>
+
+<details>
+<summary><b>Voice chat is stuck on "Switching...", "Joining voice chat..." or "Starting voice chat...". How do I fix it?</b></summary>
+
 1. **Make sure `ps5-discord-ng.elf` is still running** — it stays resident in the background to patch `libdiscord.sprx` (DAVE E2EE) whenever `SceDiscordDaemon` spawns. If it was killed or didn't stay resident, Discord rejects the voice connection.
 2. **Update to the latest release** from [GitHub Releases](https://github.com/geodox/ps5-discord-ng/releases) — includes the 25 ms daemon watcher and bridge recovery fixes.
 3. **Check DNS / network blockers** — make sure your DNS, router, or PSN blocker is **not** blocking `discord.com`, `*.discord.gg`, or `*.discord.media`.
 4. **Check your PS5 date & time** — a wrong system date/year can break TLS and voice handshakes.
 5. Still stuck? Open a [Bug Report](https://github.com/geodox/ps5-discord-ng/issues/new/choose) and attach `/data/discord-ng/discord-ng.log`.
 
-### Game Base does not appear, or shows "Sign in" / network error
+</details>
+
+<details>
+<summary><b>Game Base doesn't appear, or it shows "Sign in" or a network error. What's wrong?</b></summary>
+
 - Your local PS5 user must be **offline-activated and fake-signed-in** first if it has never signed into PSN; otherwise PS5 hides Game Base completely. Use [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator) for both.
 - **Already activated and fake-signed-in, but Game Base still shows "Sign in":** your DNS is not blocking the Sony server that verifies the sign-in. This usually means your router or ISP is overriding the DNS server set on the PS5. Make sure the PS5's DNS requests actually reach your blocking DNS: turn off DNS override or DNS hijacking on your router, or use a DNS server your ISP can't intercept.
 
-### `http://<ps5-ip>:8099` does not load / no `discord-ng.log` is created
+</details>
+
+<details>
+<summary><b><code>http://&lt;ps5-ip&gt;:8099</code> doesn't load, or no <code>discord-ng.log</code> is created. What now?</b></summary>
+
 - Confirm you are opening port **`:8099`** (not `:8089`).
 - Send `ps5-discord-ng.elf` with **`elfldr` (`:9021`)** and wait ~10 seconds after `kstuff` finishes initializing before sending payloads.
 - Confirm your downloaded `ps5-discord-ng.elf` is the full ~6.4 MB binary (not truncated).
+
+</details>
+
+<details>
+<summary><b>How do I build it myself?</b></summary>
+
+Requires WSL / Linux with [ps5-payload-sdk](https://github.com/ps5-payload-dev/ps5-payload-sdk) and `clang` / `ld.lld`.
+
+```bash
+wsl -e bash src/build_payload.sh
+```
+
+The unified payload is written to `out/ps5-discord-ng.elf`. To rebuild the embedded Hermes HBC deltas (requires stock `NPXS40036.hbc` dumps), run:
+
+```bash
+HBC_TOOLS_DIR=/path/to/hbc-tools HBC_DUMPS_DIR=/path/to/dumps node native_ui/build_hbc_deltas.js
+```
+
+`HBC_TOOLS_DIR` holds `hbc.js`, `hbc_rebuild.js` and `make_delta.js`. `HBC_DUMPS_DIR` has one folder per firmware (e.g. `13.20/rnps/NPXS40036.hbc`).
+
+**Source layout:**
+
+```text
+src/            payload entry, process hooks, encrypted vault, QR Remote Auth, Hermes UI installer
+caves/          position-independent x86_64 code caves (SceShellUI, ScePartyDaemon, SceDiscordDaemon, libhermes)
+stream/         native Go Live engine (Avcap2 H.264/Opus, BoringSSL WS, DAVE E2EE, RTP/RTCP, HTTP API on :8099)
+native_ui/      Hermes HBC v89 delta builder for the Voice Chat panel Go Live button
+icon-worker/    Cloudflare Worker serving Rich Presence game icons (Discord fetches it; the console never contacts Sony)
+scripts/        deployment & status helpers (ctl.py)
+assets/         README banner and on-console screenshots
+```
+
+</details>
 
 ## 🚀 What Powers ps5-discord-ng
 
@@ -139,6 +190,16 @@ Hooks `Sce.Vsh.DiscordAccessor.dll.sprx` (`SceShellUI`), `ScePartyDaemon` (`NPXS
 <div align="center">
 
 ![PS5 Game Base Discord](assets/discord-gamebase.jpg)
+
+</div>
+
+### Native Voice Overlay
+
+Shows your voice channel on screen over games and the Home screen: who is in the channel, who is speaking, who is muted, a **LIVE** badge while you stream, and popups for new chat messages. Turn it on or off, show or hide yourself, toggle chat popups, and pick the screen corner from `http://<ps5-ip>:8099/`.
+
+<div align="center">
+
+![Discord voice overlay on the PS5 Home screen, with a LIVE badge, voice members and a chat popup](assets/voice-overlay.jpg)
 
 </div>
 
@@ -163,34 +224,6 @@ Stream your PS5 gameplay directly to any Discord voice channel **while staying i
 - **Optional Home screen streaming:** turn on **Stream Home Screen** (Voice Chat panel or web UI) to show the PS5 menus when no game is running, and the Control Center or Home when you open them over a game. Off by default; there is no audio on Home while no game is running.
 - **Auto-reconnect:** if the stream connection drops (Wi-Fi hiccup, network change), Go Live reconnects by itself, up to 5 attempts. Rest mode ends the stream and hides the game from your Discord status until you wake the console.
 - **Live Voice Chat panel controls + web fallback:** toggle **Go Live / Stop Go Live**, view live status & viewer count, and switch **Stream Quality** right from the PS5 Voice Chat panel — or from any browser at `http://<ps5-ip>:8099/`.
-
-## Building From Source
-
-Requires WSL / Linux with [ps5-payload-sdk](https://github.com/ps5-payload-dev/ps5-payload-sdk) and `clang` / `ld.lld`.
-
-```bash
-wsl -e bash src/build_payload.sh
-```
-
-The unified payload is written to `out/ps5-discord-ng.elf`. To rebuild the embedded Hermes HBC deltas (requires stock `NPXS40036.hbc` dumps), run:
-
-```bash
-HBC_TOOLS_DIR=/path/to/hbc-tools HBC_DUMPS_DIR=/path/to/dumps node native_ui/build_hbc_deltas.js
-```
-
-`HBC_TOOLS_DIR` holds `hbc.js`, `hbc_rebuild.js` and `make_delta.js`. `HBC_DUMPS_DIR` has one folder per firmware (e.g. `13.20/rnps/NPXS40036.hbc`).
-
-### Source Layout
-
-```text
-src/            payload entry, process hooks, encrypted vault, QR Remote Auth, Hermes UI installer
-caves/          position-independent x86_64 code caves (SceShellUI, ScePartyDaemon, SceDiscordDaemon, libhermes)
-stream/         native Go Live engine (Avcap2 H.264/Opus, BoringSSL WS, DAVE E2EE, RTP/RTCP, HTTP API on :8099)
-native_ui/      Hermes HBC v89 delta builder for the Voice Chat panel Go Live button
-icon-worker/    Cloudflare Worker serving Rich Presence game icons (Discord fetches it; the console never contacts Sony)
-scripts/        deployment & status helpers (ctl.py)
-assets/         README banner and on-console screenshots
-```
 
 ## ❤️ Credits
 
