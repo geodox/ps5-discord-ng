@@ -366,6 +366,14 @@ static void *video_pump_thread(void *arg) {
     uint64_t stat_t = t0_ms;
     uint64_t stat_bytes = 0;
     uint32_t stat_frames = 0;
+    /* 30 s summary, so a log shows whether video leaves the console and
+     * whether the viewer asks for keyframes. */
+    uint64_t sum_t = t0_ms, sum_bytes = 0;
+    uint32_t sum_frames = 0, sum_kf = 0, sum_enc_fail = 0, sum_kf_req = 0;
+    int last_enc_rc = 0;
+    pthread_mutex_lock(&g_mtx);
+    uint64_t sum_audio0 = g_st.audio_packets;
+    pthread_mutex_unlock(&g_mtx);
     uint64_t privacy_since = 0;
     int paused_sent = m->start_paused.exchange(0);
 
@@ -373,6 +381,22 @@ static void *video_pump_thread(void *arg) {
     while (!m->stop.load() && !g_stream_stop.load()) {
         if (g_stream_force_kf.exchange(0)) {
             stream_avcap_request_keyframe(m->cap);
+        }
+        uint64_t t_sum = now_ms();
+        if (t_sum - sum_t >= 30000) {
+            pthread_mutex_lock(&g_mtx);
+            uint64_t audio_pkts = g_st.audio_packets;
+            pthread_mutex_unlock(&g_mtx);
+            slog("[video] last %llus: %u frames (%u key, %llu KB), %u encrypt failures (last rc %d), "
+                 "%u keyframe requests; audio %llu packets\n",
+                 (unsigned long long)((t_sum - sum_t) / 1000), sum_frames, sum_kf,
+                 (unsigned long long)(sum_bytes / 1024), sum_enc_fail, last_enc_rc, sum_kf_req,
+                 (unsigned long long)(audio_pkts - sum_audio0));
+            sum_t = t_sum;
+            sum_audio0 = audio_pkts;
+            sum_bytes = 0;
+            sum_frames = sum_kf = sum_enc_fail = sum_kf_req = 0;
+            last_enc_rc = 0;
         }
 
         int is_kf = 0;
@@ -419,19 +443,26 @@ static void *video_pump_thread(void *arg) {
         size_t out_len = 0;
         int drc = stream_dave_encrypt(m->dave, 1, m->video_ssrc,
                                       raw, (size_t)n, enc, enc_cap, &out_len);
-        if (drc != 0 || out_len == 0) continue;
+        if (drc != 0 || out_len == 0) {
+            sum_enc_fail++;
+            last_enc_rc = drc;
+            continue;
+        }
 
         uint64_t t_now = now_ms();
         uint32_t rtp_ts = (uint32_t)((t_now - t0_ms) * 90ULL);
         stream_rtp_send_h264(m->rtp, enc, out_len, rtp_ts);
 
         if (stream_rtp_poll_rtcp(m->rtp)) {
-            slog("[video] RTCP PLI/FIR -> RequestKeyFrame\n");
+            if (sum_kf_req++ == 0) slog("[video] RTCP PLI/FIR -> RequestKeyFrame\n");
             stream_avcap_request_keyframe(m->cap);
         }
 
         stat_bytes += out_len;
         stat_frames++;
+        sum_bytes += out_len;
+        sum_frames++;
+        if (is_kf) sum_kf++;
 
         pthread_mutex_lock(&g_mtx);
         g_st.video_frames++;

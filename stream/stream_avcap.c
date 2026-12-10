@@ -204,6 +204,15 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
             c->pps_len = (size_t)pl;
         }
         slog("[avcap] SPS=%zu B PPS=%zu B\n", c->sps_len, c->pps_len);
+        /* Skip the Annex B start code, then log profile_idc, constraint flags
+         * and level_idc: viewers whose decoder can't handle the profile get
+         * audio but no picture. */
+        size_t i = 0;
+        while (i < c->sps_len && c->sps[i] == 0) i++;
+        if (i < c->sps_len && c->sps[i] == 1) i++;
+        if (i + 3 < c->sps_len && (c->sps[i] & 0x1f) == 7)
+            slog("[avcap] H.264 profile=%u constraints=%#x level=%u\n",
+                 c->sps[i + 1], c->sps[i + 2], c->sps[i + 3]);
     }
 
     /* Query & allocate encoder memory */
