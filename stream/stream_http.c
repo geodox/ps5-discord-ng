@@ -351,7 +351,7 @@ static void handle_client(int cfd) {
             send_http(cfd, 200, "application/json", "{\"ok\":true,\"action\":\"stop\"}", 27);
         } else {
             int p = g_preset_idx;
-            if (p < 0 || p > 3) p = 3;
+            if (p < 0 || p >= (int)(sizeof(G_PRESETS) / sizeof(G_PRESETS[0]))) p = 3;
             int rc = stream_gw_request_start(G_PRESETS[p].w, G_PRESETS[p].h,
                                              G_PRESETS[p].fps, G_PRESETS[p].bps);
             slog("[http] POST /api/toggle -> start preset=%d rc=%d in_voice=%d gw=%d\n",

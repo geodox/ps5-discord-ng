@@ -237,6 +237,9 @@ static std::string presence_icon(const std::string &tid) {
 /* Stream start request & server-update handshake */
 static int g_want_stream = 0;
 static int g_stream_retry_cnt = 0;
+/* Earliest time the next STREAM_CREATE may go out (retry backoff, or a pause
+ * after deleting a stream Discord still holds for us). */
+static uint64_t g_stream_not_before_ms = 0;
 static int g_want_stop = 0;
 static int g_waiting_voice_claim = 0;
 static int g_use_bridge = 0;
@@ -369,8 +372,8 @@ static void *video_pump_thread(void *arg) {
     /* 30 s summary, so a log shows whether video leaves the console and
      * whether the viewer asks for keyframes. */
     uint64_t sum_t = t0_ms, sum_bytes = 0;
-    uint32_t sum_frames = 0, sum_kf = 0, sum_enc_fail = 0, sum_kf_req = 0;
-    int last_enc_rc = 0;
+    uint32_t sum_frames = 0, sum_kf = 0, sum_enc_fail = 0, sum_kf_req = 0, sum_send_fail = 0;
+    int last_enc_rc = 0, last_send_errno = 0;
     pthread_mutex_lock(&g_mtx);
     uint64_t sum_audio0 = g_st.audio_packets;
     pthread_mutex_unlock(&g_mtx);
@@ -388,15 +391,16 @@ static void *video_pump_thread(void *arg) {
             uint64_t audio_pkts = g_st.audio_packets;
             pthread_mutex_unlock(&g_mtx);
             slog("[video] last %llus: %u frames (%u key, %llu KB), %u encrypt failures (last rc %d), "
-                 "%u keyframe requests; audio %llu packets\n",
+                 "%u send failures (last errno %d), %u keyframe requests; audio %llu packets\n",
                  (unsigned long long)((t_sum - sum_t) / 1000), sum_frames, sum_kf,
-                 (unsigned long long)(sum_bytes / 1024), sum_enc_fail, last_enc_rc, sum_kf_req,
+                 (unsigned long long)(sum_bytes / 1024), sum_enc_fail, last_enc_rc,
+                 sum_send_fail, last_send_errno, sum_kf_req,
                  (unsigned long long)(audio_pkts - sum_audio0));
             sum_t = t_sum;
             sum_audio0 = audio_pkts;
             sum_bytes = 0;
-            sum_frames = sum_kf = sum_enc_fail = sum_kf_req = 0;
-            last_enc_rc = 0;
+            sum_frames = sum_kf = sum_enc_fail = sum_kf_req = sum_send_fail = 0;
+            last_enc_rc = last_send_errno = 0;
         }
 
         int is_kf = 0;
@@ -451,7 +455,10 @@ static void *video_pump_thread(void *arg) {
 
         uint64_t t_now = now_ms();
         uint32_t rtp_ts = (uint32_t)((t_now - t0_ms) * 90ULL);
-        stream_rtp_send_h264(m->rtp, enc, out_len, rtp_ts);
+        if (stream_rtp_send_h264(m->rtp, enc, out_len, rtp_ts) < 0) {
+            sum_send_fail++;
+            last_send_errno = errno;
+        }
 
         if (stream_rtp_poll_rtcp(m->rtp)) {
             if (sum_kf_req++ == 0) slog("[video] RTCP PLI/FIR -> RequestKeyFrame\n");
@@ -924,6 +931,7 @@ static void *stream_session_thread(void *arg) {
     if (auto_reconn) {
         g_stream_retry_cnt++;
         g_want_stream = 1;
+        g_stream_not_before_ms = now_ms() + 1000;
         g_st.state = STREAM_STATE_CONNECTING;
         slog("[stream] Voice WS dropped (code=%u) — auto-reconnecting stream (%d/5)\n",
              (unsigned)ws_close_code, g_stream_retry_cnt);
@@ -1255,7 +1263,19 @@ static void *main_gw_thread(void *arg) {
                 g_have_stream_server = 0;
                 if (!g_stream_thr_running && g_st.state != STREAM_STATE_ERROR)
                     g_st.state = STREAM_STATE_IDLE;
-            } else if (g_want_stream && g_st.in_voice && !g_stream_thr_running) {
+            } else if (g_want_stream && g_st.in_voice && !g_stream_thr_running &&
+                       !g_stream_key.empty()) {
+                /* Discord still holds our previous stream (the stream connection
+                 * dropped, or a start timed out after STREAM_CREATE). It doesn't
+                 * answer a new STREAM_CREATE until that one is deleted. */
+                skey = g_stream_key;
+                g_stream_key.clear();
+                use_bridge_now = g_use_bridge;
+                do_delete = 1;
+                g_st.state = STREAM_STATE_CONNECTING;
+                g_stream_not_before_ms = t + 1500;
+            } else if (g_want_stream && g_st.in_voice && !g_stream_thr_running &&
+                       t >= g_stream_not_before_ms) {
                 g_want_stream = 0;
                 gid = g_st.guild_id;
                 cid = g_st.channel_id;
@@ -1300,11 +1320,23 @@ static void *main_gw_thread(void *arg) {
             }
             if (g_st.state == STREAM_STATE_CONNECTING && !g_stream_thr_running &&
                 g_connect_start_ms > 0 && t - g_connect_start_ms >= 15000) {
-                slog("[gw] connect timed out after 15s -> resetting to idle\n");
-                g_st.state = STREAM_STATE_IDLE;
                 g_connect_start_ms = 0;
                 g_waiting_voice_claim = 0;
-                snprintf(g_st.last_error, sizeof(g_st.last_error), "connect timeout");
+                g_have_stream_create = 0;
+                g_have_stream_server = 0;
+                if (g_stream_retry_cnt > 0 && g_stream_retry_cnt < 5 && g_st.in_voice) {
+                    /* An auto-reconnect attempt got no answer: try the next one. */
+                    g_stream_retry_cnt++;
+                    g_want_stream = 1;
+                    g_stream_not_before_ms = t + 2000ULL * (uint64_t)g_stream_retry_cnt;
+                    slog("[gw] connect timed out after 15s -> auto-reconnect attempt %d/5\n",
+                         g_stream_retry_cnt);
+                } else {
+                    slog("[gw] connect timed out after 15s -> resetting to idle\n");
+                    g_st.state = STREAM_STATE_IDLE;
+                    g_stream_retry_cnt = 0;
+                    snprintf(g_st.last_error, sizeof(g_st.last_error), "connect timeout");
+                }
             }
             if (g_use_bridge && !g_stream_thr_running) {
                 dd_bridge_ctx bctx;
@@ -1736,7 +1768,9 @@ extern "C" int stream_gw_request_start(uint32_t width, uint32_t height, uint32_t
         pthread_mutex_unlock(&g_mtx);
         return -1;
     }
-    if (g_stream_thr_running) {
+    if (g_stream_thr_running || g_st.state == STREAM_STATE_CONNECTING) {
+        /* Already live or starting: a second STREAM_CREATE would make us lose
+         * track of Discord's answer to the first. */
         pthread_mutex_unlock(&g_mtx);
         return 0;
     }
