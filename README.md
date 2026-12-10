@@ -26,7 +26,7 @@ Standalone PS5 payload that unlocks native Discord Game Base voice chat and adds
 ## Before Installing
 
 > [!IMPORTANT]
-> **Your PS5 local user must be offline-activated ("fake signed in") first** (e.g. via an offline account activator) if it has never been signed into PSN — otherwise PS5 hides the **Game Base** panel completely.
+> **Your PS5 local user must be offline-activated and fake-signed-in first** (e.g. with [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator)) if it has never been signed into PSN — otherwise PS5 hides the **Game Base** panel completely.
 
 - **Supported firmware: PS5 11.20, 11.60, 12.xx, and 13.xx.** See [Testing and current status](#testing-and-current-status) for verification details.
 - A PS5 with a homebrew environment and a way to load an ELF payload (`elfldr`, autoloader, etc.) is required.
@@ -122,8 +122,8 @@ On any unsupported firmware, `ps5-discord-ng.elf` aborts cleanly without patchin
 5. Still stuck? Open a [Bug Report](https://github.com/geodox/ps5-discord-ng/issues/new/choose) and attach `/data/discord-ng/discord-ng.log`.
 
 ### Game Base does not appear, or shows "Sign in" / network error
-- Your local PS5 user must be **offline-activated ("fake signed in")** first if it has never signed into PSN; otherwise PS5 hides Game Base completely.
-- **Restored from a Sony backup/restore (or NP-signed-out):** Even if the account shows as "activated + signed in" in the registry (and account activators skip it), backup/restore does not restore NP files (`np/auth.dat` / `account.dat`), causing Game Base to show **Sign in** / network error. Check `discord-ng.log` for `Specified user[...] has not signed in to PSN yet.` or `failed to sceMirandaNpGetAccountCountry`. If you see those lines, run **[np-fake-signin](https://git.etawen.dev/earthonion/np-fake-signin/) v1.4** (built against `ps5-payload-sdk >= v0.42` for FW 13.60), reboot, launch `ps5-discord-ng`, and sign out/back into your PS5 user once.
+- Your local PS5 user must be **offline-activated and fake-signed-in** first if it has never signed into PSN; otherwise PS5 hides Game Base completely. Use [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator) for both.
+- **Already activated and fake-signed-in, but Game Base still shows "Sign in":** your DNS is not blocking the Sony server that verifies the sign-in. This usually means your router or ISP is overriding the DNS server set on the PS5. Make sure the PS5's DNS requests actually reach your blocking DNS: turn off DNS override or DNS hijacking on your router, or use a DNS server your ISP can't intercept.
 
 ### `http://<ps5-ip>:8099` does not load / no `discord-ng.log` is created
 - Confirm you are opening port **`:8099`** (not `:8089`).
