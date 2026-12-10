@@ -850,6 +850,9 @@ static void *stream_session_thread(void *arg) {
                     uint16_t pv  = (uint16_t)d.value("protocol_version", 0);
                     if (stream_dave_prepare_transition(dave, tid, pv)) {
                         ws_send_json(vws, {{"op", 23}, {"d", {{"transition_id", tid}}}});
+                    } else if (tid == 0) {
+                        /* Applied immediately: viewers need an IDR under the new keys. */
+                        g_stream_force_kf.store(1);
                     }
                 } else if (vop == 22) { /* DAVE_EXECUTE_TRANSITION */
                     uint16_t tid = (uint16_t)d.value("transition_id", 0);
