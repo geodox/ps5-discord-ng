@@ -11,11 +11,41 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
 #define RTP_PT_H264 103
+#define RTP_PT_H264_RTX 104 /* advertised as rtx_payload_type in SELECT_PROTOCOL */
 #define RTP_PT_OPUS 120
 #define H264_MAX_RTP_PAYLOAD 1150
+
+/* Retransmission (RFC 4588). The SFU relays viewers' generic NACKs; without an
+ * answer every lost UDP packet corrupts the picture until the next keyframe, which
+ * viewers see as a freeze of a second or more on Wi-Fi. Keep the last RTX_PACKETS
+ * video packets (after DAVE, before transport encryption) and resend them on the
+ * RTX SSRC. Budget: at most a quarter of the video packets sent in a 5 s window,
+ * and the same packet at most once per 100 ms. */
+#define RTX_PACKETS 1024
+#define RTX_WINDOW_MS 5000
+#define RTX_MIN_GAP_MS 100
+#define RTCP_NACK_MAX 256
+
+/* Pacing: a 1080p keyframe is 100-400 KB (hundreds of packets) and used to leave
+ * in a single burst, which Wi-Fi and home routers drop. Send video in batches of
+ * PACE_BATCH packets at no more than PACE_BITS_PER_S; the schedule carries over
+ * between frames so back-to-back frames never catch up in a burst. 120 Mbit/s
+ * keeps a 10 Mbit/s 60 fps P-frame under 2 ms and a 300 KB keyframe near 20 ms. */
+#define PACE_BATCH 8
+#define PACE_BITS_PER_S 120000000LL
+
+typedef struct {
+    uint16_t len; /* 0 = empty slot */
+    uint16_t seq;
+    uint32_t ts;
+    uint8_t marker;
+    int64_t last_rtx_ms; /* -1 until first resend */
+    uint8_t payload[H264_MAX_RTP_PAYLOAD + 2];
+} rtx_slot_t;
 /* 13.60's hardware encoder slices every macroblock row, so one 1080p frame
  * carries ~70 NAL units (SPS+PPS+68 slices) instead of a handful. Keep enough
  * slots for the whole frame: send_h264 used to stop at 32, which dropped the
@@ -28,15 +58,30 @@ struct stream_rtp {
     struct sockaddr_in peer;
     uint32_t video_ssrc;
     uint32_t audio_ssrc;
+    uint32_t rtx_ssrc;
 
     uint16_t video_seq;
     uint16_t audio_seq;
+    uint16_t rtx_seq;
 
     pthread_mutex_t tx_mtx;
     int has_key;
     EVP_AEAD_CTX aead;
     uint32_t nonce_counter;
+
+    /* Video thread only (send_h264 and poll_rtcp both run on it). */
+    int64_t pace_next_us;
+    int64_t rtx_window_ms;
+    uint32_t rtx_window_video, rtx_window_attempts;
+    stream_rtp_stats_t stats;
+    rtx_slot_t rtx[RTX_PACKETS];
 };
+
+static int64_t mono_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
 
 static inline void put_be16(uint8_t *p, uint16_t v) {
     p[0] = (uint8_t)(v >> 8);
@@ -50,7 +95,8 @@ static inline void put_be32(uint8_t *p, uint32_t v) {
 }
 
 stream_rtp_t *stream_rtp_open(const char *ip, uint16_t port,
-                              uint32_t video_ssrc, uint32_t audio_ssrc) {
+                              uint32_t video_ssrc, uint32_t audio_ssrc,
+                              uint32_t rtx_ssrc) {
     int fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd < 0) return NULL;
 
@@ -62,6 +108,7 @@ stream_rtp_t *stream_rtp_open(const char *ip, uint16_t port,
     r->fd = fd;
     r->video_ssrc = video_ssrc;
     r->audio_ssrc = audio_ssrc;
+    r->rtx_ssrc = rtx_ssrc;
     r->peer.sin_family = AF_INET;
     r->peer.sin_port = htons(port);
     if (inet_pton(AF_INET, ip, &r->peer.sin_addr) != 1) {
@@ -80,8 +127,9 @@ stream_rtp_t *stream_rtp_open(const char *ip, uint16_t port,
 
     pthread_mutex_init(&r->tx_mtx, NULL);
     EVP_AEAD_CTX_zero(&r->aead);
-    slog("[rtp] UDP ready -> %s:%u (v_ssrc=%u a_ssrc=%u)\n",
-         ip, (unsigned)port, video_ssrc, audio_ssrc);
+    slog("[rtp] UDP ready -> %s:%u (v_ssrc=%u a_ssrc=%u rtx_ssrc=%u, pacing %lld Mbit/s, rtx cache %d)\n",
+         ip, (unsigned)port, video_ssrc, audio_ssrc, rtx_ssrc,
+         (long long)(PACE_BITS_PER_S / 1000000), RTX_PACKETS);
     return r;
 }
 
@@ -191,8 +239,63 @@ static int rtp_send_packet(stream_rtp_t *r, uint8_t pt, int marker,
     memcpy(pkt + 12 + ct_len, nonce, 4);
     size_t total = 12 + ct_len + 4;
     ssize_t sent = send(r->fd, pkt, total, 0);
+    if (sent < 0 && (errno == ENOBUFS || errno == EAGAIN)) {
+        /* Interface queue full (Wi-Fi): give it a moment and resend the same
+         * sealed bytes once instead of losing the packet. */
+        pthread_mutex_unlock(&r->tx_mtx);
+        usleep(1000);
+        pthread_mutex_lock(&r->tx_mtx);
+        sent = (r->fd >= 0) ? send(r->fd, pkt, total, 0) : -1;
+    }
     pthread_mutex_unlock(&r->tx_mtx);
     return (sent == (ssize_t)total) ? 0 : -1;
+}
+
+/* Video thread only. Opens the 5 s RTX budget window. */
+static void rtx_window(stream_rtp_t *r, int64_t now_ms) {
+    if (now_ms - r->rtx_window_ms >= RTX_WINDOW_MS) {
+        r->rtx_window_ms = now_ms;
+        r->rtx_window_video = r->rtx_window_attempts = 0;
+    }
+}
+
+/* Video thread only: one video packet, cached for NACKs before it is sent, so a
+ * packet the socket refused can still be repaired. */
+static int send_video_packet(stream_rtp_t *r, int marker, uint32_t ts,
+                             const uint8_t *payload, size_t plen) {
+    uint16_t seq = r->video_seq++;
+    rtx_slot_t *s = &r->rtx[seq % RTX_PACKETS];
+    if (plen <= sizeof(s->payload)) {
+        memcpy(s->payload, payload, plen);
+        s->len = (uint16_t)plen;
+        s->seq = seq;
+        s->ts = ts;
+        s->marker = (uint8_t)(marker != 0);
+        s->last_rtx_ms = -1;
+    }
+    rtx_window(r, mono_us() / 1000);
+    r->rtx_window_video++;
+    r->stats.video_packets++;
+    if (rtp_send_packet(r, RTP_PT_H264, marker, seq, ts, r->video_ssrc, payload, plen) != 0) {
+        r->stats.send_failures++;
+        r->stats.last_errno = errno;
+        return -1;
+    }
+    return 0;
+}
+
+/* Video thread only: before the next video packet, wait so the stream never
+ * leaves faster than PACE_BITS_PER_S (checked every PACE_BATCH packets). */
+static void pace(stream_rtp_t *r, int *in_batch) {
+    if (++*in_batch < PACE_BATCH) return;
+    *in_batch = 0;
+    int64_t now = mono_us();
+    if (r->pace_next_us > now) {
+        usleep((useconds_t)(r->pace_next_us - now));
+    } else {
+        r->pace_next_us = now; /* behind or idle: never a catch-up burst */
+    }
+    r->pace_next_us += PACE_BATCH * (H264_MAX_RTP_PAYLOAD + 12 + 20 + 28) * 8 * 1000000LL / PACE_BITS_PER_S;
 }
 
 /* Find next Annex-B start code (00 00 01 or 00 00 00 01) starting at offset pos.
@@ -265,8 +368,13 @@ int stream_rtp_send_h264(stream_rtp_t *r, const uint8_t *annexb, size_t len, uin
     }
 
     int pkts = 0;
+    int failed = 0;
+    int in_batch = PACE_BATCH - 1; /* start on a batch boundary: the frame's first packets keep the pace */
     uint8_t fua[H264_MAX_RTP_PAYLOAD + 2];
 
+    /* A failed packet no longer abandons the rest of the frame: the viewer can
+     * NACK one hole, but a missing tail (with the marker and the DAVE trailer)
+     * is a lost frame and a keyframe request. */
     for (int i = 0; i < nal_cnt; i++) {
         const uint8_t *nal = nal_ptr[i];
         size_t nlen = nal_len[i];
@@ -275,11 +383,8 @@ int stream_rtp_send_h264(stream_rtp_t *r, const uint8_t *annexb, size_t len, uin
 
         if (nlen <= H264_MAX_RTP_PAYLOAD) {
             /* Single NAL Unit Packet */
-            uint16_t seq = r->video_seq++;
-            if (rtp_send_packet(r, RTP_PT_H264, is_last_nal, seq, rtp_ts, r->video_ssrc,
-                                nal, nlen) != 0) {
-                return -1;
-            }
+            pace(r, &in_batch);
+            if (send_video_packet(r, is_last_nal, rtp_ts, nal, nlen) != 0) failed = 1;
             pkts++;
         } else {
             /* RFC 6184 FU-A Fragmentation */
@@ -301,12 +406,9 @@ int stream_rtp_send_h264(stream_rtp_t *r, const uint8_t *annexb, size_t len, uin
                 fua[1] = fu_hdr;
                 memcpy(fua + 2, nal + off, chunk);
 
-                uint16_t seq = r->video_seq++;
                 int marker = (is_last_nal && last_frag);
-                if (rtp_send_packet(r, RTP_PT_H264, marker, seq, rtp_ts, r->video_ssrc,
-                                    fua, chunk + 2) != 0) {
-                    return -1;
-                }
+                pace(r, &in_batch);
+                if (send_video_packet(r, marker, rtp_ts, fua, chunk + 2) != 0) failed = 1;
                 pkts++;
                 off += chunk;
                 rem -= chunk;
@@ -314,7 +416,7 @@ int stream_rtp_send_h264(stream_rtp_t *r, const uint8_t *annexb, size_t len, uin
             }
         }
     }
-    return pkts;
+    return failed ? -1 : pkts;
 }
 
 int stream_rtp_send_opus(stream_rtp_t *r, const uint8_t *opus, size_t len, uint32_t rtp_ts) {
@@ -323,20 +425,123 @@ int stream_rtp_send_opus(stream_rtp_t *r, const uint8_t *opus, size_t len, uint3
     return rtp_send_packet(r, RTP_PT_OPUS, 0, seq, rtp_ts, r->audio_ssrc, opus, len);
 }
 
+/* rtpsize RTCP from the SFU: [8-byte clear header + sender SSRC (AAD)]
+ * [ciphertext + 16-byte tag][4-byte BE nonce counter]. Returns the plain
+ * compound length (header included), 0 if it does not open. */
+static size_t rtcp_open(stream_rtp_t *r, const uint8_t *in, size_t len,
+                        uint8_t *out, size_t cap) {
+    if (len < 8 + 16 + 4) return 0;
+    size_t ct_len = len - 8 - 4; /* ciphertext + tag */
+    uint8_t nonce[12];
+    memset(nonce, 0, sizeof(nonce));
+    memcpy(nonce, in + len - 4, 4);
+    size_t out_len = 0;
+    pthread_mutex_lock(&r->tx_mtx);
+    int ok = r->has_key &&
+             EVP_AEAD_CTX_open(&r->aead, out + 8, &out_len, cap - 8,
+                               nonce, sizeof(nonce), in + 8, ct_len, in, 8);
+    pthread_mutex_unlock(&r->tx_mtx);
+    if (!ok) return 0;
+    memcpy(out, in, 8);
+    return 8 + out_len;
+}
+
+static uint32_t be32(const uint8_t *p) {
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+/* Walks a plain compound RTCP packet: collects generic NACKs (RFC 4585) for the
+ * video SSRC and reports whether a PLI or FIR asked for a keyframe. */
+static void rtcp_parse(stream_rtp_t *r, const uint8_t *p, size_t len,
+                       uint16_t *nacks, size_t *n_nacks, int *need_keyframe) {
+    while (len >= 4) {
+        if ((p[0] >> 6) != 2) return;
+        unsigned fmt = p[0] & 0x1f, pt = p[1];
+        size_t n = 4 * ((size_t)(p[2] << 8 | p[3]) + 1);
+        if (n > len) return;
+        size_t end = n;
+        if (p[0] & 0x20) { /* padding: last member only */
+            if (n != len || !p[n - 1] || p[n - 1] > n - 4) return;
+            end -= p[n - 1];
+        }
+        if (pt == 205 && fmt == 1 && end >= 12 && be32(p + 8) == r->video_ssrc) {
+            for (size_t at = 12; at + 4 <= end; at += 4) {
+                uint16_t pid = (uint16_t)(p[at] << 8 | p[at + 1]);
+                unsigned blp = (unsigned)(p[at + 2] << 8 | p[at + 3]);
+                if (*n_nacks < RTCP_NACK_MAX) nacks[(*n_nacks)++] = pid;
+                for (unsigned bit = 0; bit < 16; bit++)
+                    if ((blp & (1u << bit)) && *n_nacks < RTCP_NACK_MAX)
+                        nacks[(*n_nacks)++] = (uint16_t)(pid + bit + 1);
+            }
+        } else if (pt == 206 && (fmt == 1 || fmt == 4)) {
+            *need_keyframe = 1;
+        }
+        p += n;
+        len -= n;
+    }
+}
+
+/* Video thread only: resend NACKed packets on the RTX SSRC (RFC 4588: original
+ * sequence number, then the original payload), paced like the video. */
+static void retransmit(stream_rtp_t *r, const uint16_t *nacks, size_t n) {
+    if (!r->rtx_ssrc) return;
+    int64_t now = mono_us() / 1000;
+    rtx_window(r, now);
+    int in_batch = 0;
+    uint8_t buf[2 + sizeof(((rtx_slot_t *)0)->payload)];
+    for (size_t i = 0; i < n; i++) {
+        r->stats.nacked++;
+        rtx_slot_t *s = &r->rtx[nacks[i] % RTX_PACKETS];
+        if (!s->len || s->seq != nacks[i]) {
+            r->stats.rtx_missed++; /* already overwritten: too old */
+            continue;
+        }
+        if ((s->last_rtx_ms >= 0 && now - s->last_rtx_ms < RTX_MIN_GAP_MS) ||
+            r->rtx_window_attempts >= r->rtx_window_video / 4) {
+            r->stats.rtx_skipped++;
+            continue;
+        }
+        pace(r, &in_batch);
+        buf[0] = (uint8_t)(s->seq >> 8);
+        buf[1] = (uint8_t)s->seq;
+        memcpy(buf + 2, s->payload, s->len);
+        s->last_rtx_ms = now;
+        r->rtx_window_attempts++;
+        if (rtp_send_packet(r, RTP_PT_H264_RTX, s->marker, r->rtx_seq++, s->ts, r->rtx_ssrc,
+                            buf, (size_t)s->len + 2) == 0)
+            r->stats.rtx_sent++;
+    }
+}
+
 int stream_rtp_poll_rtcp(stream_rtp_t *r) {
     if (!r || r->fd < 0) return 0;
     int need_keyframe = 0;
-    uint8_t buf[1500];
+    uint8_t buf[1500], plain[1500];
+    uint16_t nacks[RTCP_NACK_MAX];
 
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 64; i++) {
         ssize_t n = recv(r->fd, buf, sizeof(buf), MSG_DONTWAIT);
-        if (n < 8) break;
-        uint8_t pt = buf[1];
-        uint8_t fmt = buf[0] & 0x1f;
-        /* RTCP PSFB (PT=206): FMT=1 (PLI) or FMT=4 (FIR) */
-        if (pt == 206 && (fmt == 1 || fmt == 4)) {
-            need_keyframe = 1;
+        if (n <= 0) break;
+        if (n < 8 || buf[1] < 200 || buf[1] > 206) continue; /* not RTCP */
+        r->stats.rtcp_in++;
+        size_t m = rtcp_open(r, buf, (size_t)n, plain, sizeof(plain));
+        if (!m) {
+            /* Could not decrypt: keep the old clear-header check so a PLI or
+             * FIR still gets its keyframe. */
+            r->stats.rtcp_bad++;
+            uint8_t fmt = buf[0] & 0x1f;
+            if (buf[1] == 206 && (fmt == 1 || fmt == 4)) need_keyframe = 1;
+            continue;
         }
+        size_t n_nacks = 0;
+        rtcp_parse(r, plain, m, nacks, &n_nacks, &need_keyframe);
+        if (n_nacks) retransmit(r, nacks, n_nacks);
     }
     return need_keyframe;
+}
+
+void stream_rtp_take_stats(stream_rtp_t *r, stream_rtp_stats_t *out) {
+    if (!r || !out) return;
+    *out = r->stats;
+    memset(&r->stats, 0, sizeof(r->stats));
 }
