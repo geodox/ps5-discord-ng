@@ -23,11 +23,14 @@
  * answer every lost UDP packet corrupts the picture until the next keyframe, which
  * viewers see as a freeze of a second or more on Wi-Fi. Keep the last RTX_PACKETS
  * video packets (after DAVE, before transport encryption) and resend them on the
- * RTX SSRC. Budget: at most a quarter of the video packets sent in a 5 s window,
- * and the same packet at most once per 100 ms. */
+ * RTX SSRC. Budget per 5 s window: a quarter of the video packets sent in this
+ * window or the previous one, whichever is larger (so a fresh window does not
+ * start at zero), never less than RTX_MIN_BUDGET; the same packet at most once
+ * per 100 ms. */
 #define RTX_PACKETS 1024
 #define RTX_WINDOW_MS 5000
 #define RTX_MIN_GAP_MS 100
+#define RTX_MIN_BUDGET 32
 #define RTCP_NACK_MAX 256
 
 /* Pacing: a 1080p keyframe is 100-400 KB (hundreds of packets) and used to leave
@@ -72,7 +75,7 @@ struct stream_rtp {
     /* Video thread only (send_h264 and poll_rtcp both run on it). */
     int64_t pace_next_us;
     int64_t rtx_window_ms;
-    uint32_t rtx_window_video, rtx_window_attempts;
+    uint32_t rtx_window_video, rtx_window_attempts, rtx_prev_video;
     stream_rtp_stats_t stats;
     rtx_slot_t rtx[RTX_PACKETS];
 };
@@ -254,9 +257,18 @@ static int rtp_send_packet(stream_rtp_t *r, uint8_t pt, int marker,
 /* Video thread only. Opens the 5 s RTX budget window. */
 static void rtx_window(stream_rtp_t *r, int64_t now_ms) {
     if (now_ms - r->rtx_window_ms >= RTX_WINDOW_MS) {
+        /* Carry the last full window's count: without it the budget would be
+         * zero until a few video packets go out in the new window. */
+        r->rtx_prev_video = (now_ms - r->rtx_window_ms < 2 * RTX_WINDOW_MS) ? r->rtx_window_video : 0;
         r->rtx_window_ms = now_ms;
         r->rtx_window_video = r->rtx_window_attempts = 0;
     }
+}
+
+static uint32_t rtx_budget(const stream_rtp_t *r) {
+    uint32_t v = r->rtx_window_video > r->rtx_prev_video ? r->rtx_window_video : r->rtx_prev_video;
+    uint32_t b = v / 4;
+    return b < RTX_MIN_BUDGET ? RTX_MIN_BUDGET : b;
 }
 
 /* Video thread only: one video packet, cached for NACKs before it is sent, so a
@@ -497,7 +509,7 @@ static void retransmit(stream_rtp_t *r, const uint16_t *nacks, size_t n) {
             continue;
         }
         if ((s->last_rtx_ms >= 0 && now - s->last_rtx_ms < RTX_MIN_GAP_MS) ||
-            r->rtx_window_attempts >= r->rtx_window_video / 4) {
+            r->rtx_window_attempts >= rtx_budget(r)) {
             r->stats.rtx_skipped++;
             continue;
         }
