@@ -342,6 +342,9 @@ static int exchange_ticket(const char *ticket, const char *extra_hdrs,
             snprintf(err_out, err_cap, "Discord requested a CAPTCHA this page can't show (%s) - use manual token below",
                      service[0] ? service : "unknown");
         }
+    } else if (status == 404 && extra_hdrs[0] && strstr(resp, "20042")) {
+        snprintf(err_out, err_cap,
+                 "Discord rejected the QR CAPTCHA retry (20042) - try again later, on another network, or use manual token below");
     } else {
         const char *b = resp;
         while (*b == ' ' || *b == '\r' || *b == '\n') b++;
@@ -569,18 +572,18 @@ static void *ra_worker(void *arg) {
                 set_err("Missing encrypted_nonce");
                 break;
             }
-            uint8_t ct[512], pt[256], hash[32];
+            uint8_t ct[512], pt[256];
             size_t ct_len = b64_decode(enc_b64, ct, sizeof(ct));
             size_t pt_len = sizeof(pt);
             if (rsa_oaep_decrypt(pkey, ct, ct_len, pt, &pt_len) != 0) {
                 set_err("RSA nonce_proof decrypt failed");
                 break;
             }
-            g_ssl.SHA256(pt, pt_len, hash);
-            char proof[64];
-            b64_encode(hash, 32, proof, 1); /* base64url, no padding */
-            char out_msg[256];
-            snprintf(out_msg, sizeof(out_msg), "{\"op\":\"nonce_proof\",\"proof\":\"%s\"}", proof);
+            /* Remote Auth v2: return base64url(decrypted_nonce) under "nonce". */
+            char nonce_b64[400];
+            b64_encode(pt, pt_len, nonce_b64, 1); /* base64url, no padding */
+            char out_msg[512];
+            snprintf(out_msg, sizeof(out_msg), "{\"op\":\"nonce_proof\",\"nonce\":\"%s\"}", nonce_b64);
             ws_send_text(&c, out_msg);
         } else if (strcmp(jop, "pending_remote_init") == 0) {
             char fp[160];

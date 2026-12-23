@@ -24,8 +24,8 @@ build_one() {
     local elf="$OUT/${name}.elf"
     local bin="$OUT/${name}.bin"
 
-    "$CC" -O2 -fPIE -fvisibility=hidden -fdirect-access-external-data -fno-stack-protector -fno-asynchronous-unwind-tables \
-        -fno-exceptions -ffreestanding -mno-red-zone -Wall -Wextra \
+    "$CC" -Os -fPIE -fvisibility=hidden -fdirect-access-external-data -fno-stack-protector -fno-asynchronous-unwind-tables \
+        -fno-exceptions -ffreestanding -fno-jump-tables -mno-red-zone -Wall -Wextra \
         -c "$src" -o "$obj"
 
     # Guard against GOT / absolute relocations: flat caves are linked at 0x0 without -pie,

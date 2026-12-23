@@ -51,6 +51,8 @@ body:
         - "13.40"
         - "13.42"
         - "13.60"
+        - "14.00"
+        - "14.10"
         - "Other (specify below)"
     validations:
       required: true
