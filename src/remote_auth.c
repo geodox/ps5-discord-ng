@@ -344,7 +344,7 @@ static int exchange_ticket(const char *ticket, const char *extra_hdrs,
         }
     } else if (status == 404 && extra_hdrs[0] && strstr(resp, "20042")) {
         snprintf(err_out, err_cap,
-                 "Discord rejected the QR CAPTCHA retry (20042) - try again later, on another network, or use manual token below");
+                 "Discord rejected the sign-in (20042) - wait a few hours before trying again");
     } else {
         const char *b = resp;
         while (*b == ' ' || *b == '\r' || *b == '\n') b++;
