@@ -55,6 +55,7 @@ body:
         - "14.10"
         - "14.22"
         - "14.23"
+        - "14.40"
         - "14.42"
         - "Other (specify below)"
     validations:
