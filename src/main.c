@@ -723,6 +723,11 @@ static const struct fw_profile FW_PROFILES[] = {
 static const struct fw_profile *select_fw_profile(void) {
     uint32_t raw = kernel_get_fw_version();
     uint32_t hi = (raw >> 16) & 0xffffu;
+
+    /* 14.42 matches 14.40 at every function and data offset used here. */
+    if (hi == 0x1442) {
+        hi = 0x1440;
+    }
     for (size_t i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++) {
         if (FW_PROFILES[i].fw_hi == hi) return &FW_PROFILES[i];
     }
@@ -1526,7 +1531,7 @@ int main(void) {
 
     const struct fw_profile *fw = select_fw_profile();
     if (!fw) {
-        dlog("abort: unsupported firmware %#x (supported: 11.00, 11.20, 11.40, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.xx, 14.00, 14.10, 14.22, 14.23, 14.40)\n", kernel_get_fw_version());
+        dlog("abort: unsupported firmware %#x (supported: 11.00, 11.20, 11.40, 11.60, 12.00, 12.02, 12.20, 12.40, 12.60, 12.70, 13.xx, 14.00, 14.10, 14.22, 14.23, 14.40, 14.42)\n", kernel_get_fw_version());
         stream_log_close();
         return 1;
     }
