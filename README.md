@@ -25,7 +25,7 @@ Everything runs in memory from a single ELF payload — a reboot returns your co
 ## Before Installing
 
 > [!IMPORTANT]
-> **Offline-activate and fake-sign-in your PS5 user first** (for example with [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator)) if that user has never signed into PSN. Otherwise the PS5 hides the **Game Base** panel completely.
+> **Offline-activate and fake-sign-in your PS5 user first** (for example with [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator)) if that user has never signed into PSN. Otherwise the PS5 hides the **Game Base** panel completely. On 14.00 or newer, use ps5-account-activator **v2.3.0 or newer**.
 
 - **Supported firmware:** every PS5 firmware from **11.00** to **14.42**, except **14.20**, which is planned. On any other firmware, `ps5-discord-ng.elf` exits cleanly without changing anything. The Voice Overlay is not available on 11.00, because that firmware doesn't include the system overlay it builds on.
 - **Requirements:** A homebrew-enabled PS5 with a payload loader (`elfldr`, autoloader, etc.).
@@ -158,7 +158,7 @@ Stream your PS5 gameplay to any Discord voice channel **while staying in Game Ba
 <details>
 <summary><b>Game Base doesn't appear, or it shows "Sign in" or a network error. What's wrong?</b></summary>
 
-- Your local PS5 user must be **offline-activated and fake-signed-in** first if it has never signed into PSN; otherwise PS5 hides Game Base completely. Use [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator) for both.
+- Your local PS5 user must be **offline-activated and fake-signed-in** first if it has never signed into PSN; otherwise PS5 hides Game Base completely. Use [ps5-account-activator](https://github.com/Epinorr/ps5-account-activator) for both (**v2.3.0 or newer** on 14.00 or newer).
 - **Already activated and fake-signed-in, but Game Base still shows "Sign in":** your DNS is not blocking the Sony server that verifies the sign-in. This usually means your router or ISP is overriding the DNS set on the PS5. Turn off DNS override or DNS hijacking on your router, or use a DNS server your ISP cannot intercept.
 
 </details>
