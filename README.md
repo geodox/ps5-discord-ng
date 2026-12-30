@@ -101,6 +101,13 @@ Server pages also list every voice channel you can see. The PS5 leaves them out 
 - **Sending files:** **File** lists pictures, videos and audio from the console's captures, USB drives and `/data/discord-ng/uploads`. Discord's upload limit applies.
 - **Limits:** Recording voice messages isn't supported. The chat only answers requests from the console itself, so it can't be used from the web UI.
 
+### Watching Streams
+
+Watch other people's Go Live streams full screen with sound. Join their call on the PS5, open the **Voice Chat** panel and press the play button in the row of whoever is live.
+
+- **Delay:** The picture is a few seconds behind, because the PS5's player only takes live video in one second pieces.
+- **Limits:** One stream at a time, up to Full HD. If you load the payload during a call, leave the call and join again first.
+
 ### Go Live Streaming
 
 Stream your PS5 gameplay to any Discord voice channel **while staying in Game Base voice chat at the same time**, right from a native **Go Live** button in the PS5 **Discord Voice Chat** panel.
