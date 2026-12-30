@@ -27,4 +27,7 @@ int hbc_patch_overlay(const uint8_t *src, size_t src_len,
                       uint8_t **out_buf, size_t *out_len,
                       char *err_buf, size_t err_cap);
 
+/* Whether a raw HBC v89 buffer has exactly this string. */
+int hbc_has_string(const uint8_t *src, size_t src_len, const char *str);
+
 #endif

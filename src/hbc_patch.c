@@ -795,6 +795,12 @@ int hbc_patch_voice_chat(const uint8_t *src, size_t src_len,
     return 1;
 }
 
+int hbc_has_string(const uint8_t *src, size_t src_len, const char *str) {
+    struct hbc_hdr H;
+    struct hbc_sect S;
+    return parse_hbc_header(src, src_len, &H, &S) == 0 && find_ascii_string_id(src, &H, &S, str) >= 0;
+}
+
 int hbc_patch_overlay(const uint8_t *src, size_t src_len,
                       uint8_t **out_buf, size_t *out_len,
                       char *err_buf, size_t err_cap) {

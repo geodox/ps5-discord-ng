@@ -2,6 +2,9 @@
 #include "caves_embed.h"
 #include "hbc_patch.h"
 #include "stream_log.h"
+#include "web_chat.h"
+#include "web_loader.h"
+#include "web_server_page.h"
 
 #include <ps5/kernel.h>
 #include <stdio.h>
@@ -12,6 +15,8 @@
 
 #define AC_DST_CAP (12u * 1024u * 1024u) /* 12 MB RW buffer for dynamically rebuilt NPXS40036 */
 #define OV_DST_CAP (4u  * 1024u * 1024u) /*  4 MB RW buffer for dynamically rebuilt NPXS40297 */
+#define AC_JS_CAP  (64u * 1024u)         /* end of the NPXS40036 buffer, holds PRELUDE_AC and CHAT_UI_JS */
+#define AC_HBC_CAP (AC_DST_CAP - AC_JS_CAP)
 #define SKIP_MAX   16u
 
 /* Context offsets matching caves/hermes_cave.c */
@@ -32,7 +37,11 @@
 #define CTX_OV_HASH     0x270u
 #define CTX_OV_PATCH_VER 0x288u
 #define OV_PATCH_VER    1u       /* bump whenever hbc_patch_overlay() output changes */
-#define PRE_AC_OFF      0x1000u
+#define CTX_PRE_AC_BUF  0x090u
+#define CTX_PRE_OV_BUF  0x2b8u
+#define CC_MARKER       "errorGetGuildChannelList" /* only in NPXS40003 */
+#define CC_SCRIPT_OFF   0x1000u  /* struct cc_script, then its JS */
+#define CC_JS_OFF       (CC_SCRIPT_OFF + 0x28u)
 #define PRE_OV_OFF      0x4000u
 #define CAVE_SZ         0x8000u
 
@@ -201,8 +210,9 @@ static const char PRELUDE_AC[] =
 "  try{"
 "    if(channelType!=='DISCORD'||!globalThis.__dngGoLive||!b||!b.length)return;"
 "    var i=b.length-1;if(!b[i]||b[i].key!=='more')i=b.length;"
-"    if(globalThis.__dngOverlay)b.splice(i,0,{Component:globalThis.__dngGoLive,key:'dng-go-live'},{Component:globalThis.__dngOverlay,key:'dng-overlay'});"
-"    else b.splice(i,0,{Component:globalThis.__dngGoLive,key:'dng-go-live'});"
+"    [['dng-text-chat',globalThis.__dngTextChat],['dng-go-live',globalThis.__dngGoLive],['dng-overlay',globalThis.__dngOverlay]]"
+"      .forEach(function(e){if(e[1])b.splice(i++,0,{Component:e[1],key:e[0]});});"
+"    if(globalThis.__dngFitButtons)globalThis.__dngFitButtons(b);"
 "  }catch(e){}"
 "};"
 "(function(){"
@@ -417,6 +427,44 @@ static const char PRELUDE_OV[] =
 "  }catch(e){}"
 "};"
 "})();";
+
+/* Point a jsi buffer in the cave (vtable, size, data) at new JS. */
+static int set_js_buf(pid_t pid, fn_remote_write_t r_write, uintptr_t buf, uintptr_t js, size_t len) {
+    uint64_t v[2] = { len, js };
+    return r_write(pid, buf + 8, v, sizeof(v));
+}
+
+/* Write the NPXS40036 scripts to the end of its bundle buffer. */
+static int write_ac_js(pid_t pid, fn_remote_write_t r_write, uintptr_t cave, uintptr_t ac_dst) {
+    _Static_assert(sizeof(PRELUDE_AC) + sizeof(LOADER_JS) + sizeof(CHAT_UI_JS) <= AC_JS_CAP, "NPXS40036 scripts too big");
+    const struct { const char *js; size_t len; } parts[] = {
+        { PRELUDE_AC, sizeof(PRELUDE_AC) - 1 }, { LOADER_JS, sizeof(LOADER_JS) - 1 }, { CHAT_UI_JS, sizeof(CHAT_UI_JS) - 1 },
+    };
+    uintptr_t js = ac_dst + AC_HBC_CAP;
+    size_t len = 0;
+    int rc = 0;
+    for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]) && rc == 0; i++) {
+        rc = r_write(pid, js + len, parts[i].js, parts[i].len);
+        len += parts[i].len;
+    }
+    if (rc == 0) rc = set_js_buf(pid, r_write, cave + CTX_PRE_AC_BUF, js, len);
+    slog("[hermes_ui] %s NPXS40036 scripts (%zu B) at %#lx\n", rc == 0 ? "wrote" : "FAILED to write",
+         len, (unsigned long)js);
+    return rc;
+}
+
+/* Write the NPXS40003 script into the cave, see struct cc_script. */
+static int write_cc_js(pid_t pid, fn_remote_write_t r_write, uintptr_t cave) {
+    _Static_assert(CC_JS_OFF + sizeof(LOADER_JS) + sizeof(SERVER_PAGE_JS) <= PRE_OV_OFF, "NPXS40003 script too big");
+    const size_t loader_len = sizeof(LOADER_JS) - 1, page_len = sizeof(SERVER_PAGE_JS) - 1;
+    uintptr_t js = cave + CC_JS_OFF;
+    const uint64_t script[5] = { cave + 0x30, loader_len + page_len, js, cave + CC_SCRIPT_OFF, cave + 0x50 };
+    int rc = r_write(pid, js, LOADER_JS, loader_len);
+    if (rc == 0) rc = r_write(pid, js + loader_len, SERVER_PAGE_JS, page_len);
+    if (rc == 0) rc = r_write(pid, cave + CC_SCRIPT_OFF, script, sizeof(script));
+    if (rc != 0) slog("[hermes_ui] FAILED to write NPXS40003 script\n");
+    return rc;
+}
 
 static inline void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, 8); }
 
@@ -660,31 +708,11 @@ int hermes_ui_install(pid_t shell_pid, uintptr_t gadget,
         }
         free(live);
 
-        /* Refresh PRELUDE_AC (0x1000) and PRELUDE_OV (0x2800) if changed. */
-        struct { const char *src; size_t len; size_t off; size_t sz_off; const char *name; } pres[2] = {
-            { PRELUDE_AC, sizeof(PRELUDE_AC) - 1, PRE_AC_OFF, 0x98u,  "PRELUDE_AC" },
-            { PRELUDE_OV, sizeof(PRELUDE_OV) - 1, PRE_OV_OFF, 0x2c0u, "PRELUDE_OV" },
-        };
-        for (int pi = 0; pi < 2; pi++) {
-            uint64_t cur_len = 0;
-            char *cur_pre = malloc(pres[pi].len + 1);
-            int diff = 1;
-            if (cur_pre && r_read(shell_pid, g_cave_addr + pres[pi].sz_off, &cur_len, 8) == 0 &&
-                cur_len == (uint64_t)pres[pi].len &&
-                r_read(shell_pid, g_cave_addr + pres[pi].off, cur_pre, pres[pi].len) == 0 &&
-                memcmp(cur_pre, pres[pi].src, pres[pi].len) == 0) {
-                diff = 0;
-            }
-            free(cur_pre);
-            if (diff) {
-                uint64_t nlen = (uint64_t)pres[pi].len;
-                int ok = (r_write(shell_pid, g_cave_addr + pres[pi].off, pres[pi].src, pres[pi].len + 1) == 0 &&
-                          r_write(shell_pid, g_cave_addr + pres[pi].sz_off, &nlen, 8) == 0);
-                slog("[hermes_ui] %s %s (%zu B) at %#lx\n",
-                     ok ? "refreshed" : "FAILED to refresh", pres[pi].name, pres[pi].len,
-                     (unsigned long)(g_cave_addr + pres[pi].off));
-            }
-        }
+        size_t ov_len = sizeof(PRELUDE_OV) - 1;
+        uintptr_t ov_js = g_cave_addr + PRE_OV_OFF;
+        if (r_write(shell_pid, ov_js, PRELUDE_OV, ov_len) != 0 ||
+            set_js_buf(shell_pid, r_write, g_cave_addr + CTX_PRE_OV_BUF, ov_js, ov_len) != 0)
+            slog("[hermes_ui] FAILED to refresh PRELUDE_OV at %#lx\n", (unsigned long)ov_js);
 
         /* Rebuild ac_dst or ov_dst into a fresh buffer if patcher version bumped. */
         uint64_t built = 0;
@@ -713,6 +741,9 @@ int hermes_ui_install(pid_t shell_pid, uintptr_t gadget,
                 g_ov_dst = nd;
             }
         }
+
+        write_ac_js(shell_pid, r_write, g_cave_addr, g_ac_dst);
+        write_cc_js(shell_pid, r_write, g_cave_addr);
 
         g_was_fresh = 0;
         slog("[hermes_ui] already installed at vslot=%#lx -> %#lx (cave=%#lx ac_dst=%#lx ov_dst=%#lx)\n",
@@ -754,9 +785,8 @@ int hermes_ui_install(pid_t shell_pid, uintptr_t gadget,
         }
     }
 
-    /* Pack cave + JS preludes into one RWX cave (0x8000 bytes = 2 PS5 pages) */
+    /* Pack cave + overlay prelude into one RWX cave (0x8000 bytes = 2 PS5 pages) */
     const size_t cave_sz = CAVE_SZ;
-    _Static_assert(PRE_AC_OFF + sizeof(PRELUDE_AC) <= PRE_OV_OFF, "PRELUDE_AC overlaps PRELUDE_OV");
     _Static_assert(PRE_OV_OFF + sizeof(PRELUDE_OV) <= CAVE_SZ, "PRELUDE_OV exceeds 32KB hermes cave");
     uintptr_t cave = r_mmap(shell_pid, gadget, cave_sz);
     if (!cave) return -1;
@@ -765,10 +795,8 @@ int hermes_ui_install(pid_t shell_pid, uintptr_t gadget,
     if (!img) return -1;
     memcpy(img, hermes_cave_bin, sizeof(hermes_cave_bin));
 
-    /* JS preludes at 0x1000 (AC) and 0x4000 (OV) */
-    size_t pre_ac_len = sizeof(PRELUDE_AC) - 1;
+    /* JS prelude at 0x4000 (OV) */
     size_t pre_ov_len = sizeof(PRELUDE_OV) - 1;
-    memcpy(img + PRE_AC_OFF, PRELUDE_AC, pre_ac_len + 1);
     memcpy(img + PRE_OV_OFF, PRELUDE_OV, pre_ov_len + 1);
 
     /* Fill hermes_ctx header (matches caves/hermes_cave.c offsets!) */
@@ -793,10 +821,8 @@ int hermes_ui_install(pid_t shell_pid, uintptr_t gadget,
     put64(img + 0x80, cave + 0x68);
     put64(img + 0x88, cave + 0x50);
 
-    /* pre_ac_buf (0x90) + pre_ac_sh (0xa8) */
+    /* pre_ac_buf (0x90, filled in by write_ac_js) + pre_ac_sh (0xa8) */
     put64(img + 0x90, cave + 0x30);
-    put64(img + 0x98, pre_ac_len);
-    put64(img + 0xa0, cave + PRE_AC_OFF);
     put64(img + 0xa8, cave + 0x90);
     put64(img + 0xb0, cave + 0x50);
 
@@ -816,7 +842,8 @@ int hermes_ui_install(pid_t shell_pid, uintptr_t gadget,
     put64(img + 0x2d0, cave + 0x2b8);
     put64(img + 0x2d8, cave + 0x50);
 
-    if (r_write(shell_pid, cave, img, cave_sz) != 0) {
+    if (r_write(shell_pid, cave, img, cave_sz) != 0 ||
+        write_ac_js(shell_pid, r_write, cave, ac_dst) != 0 || write_cc_js(shell_pid, r_write, cave) != 0) {
         free(img);
         slog("[hermes_ui] failed to write hermes_cave\n");
         return -1;
@@ -888,7 +915,7 @@ void hermes_ui_poll(pid_t shell_pid, fn_remote_read_t r_read, fn_remote_write_t 
                     size_t patched_len = 0;
                     char msg[160] = {0};
                     int rc = hbc_patch_voice_chat(src, flen, &patched, &patched_len, msg, sizeof(msg));
-                    if (rc == 1 && patched && patched_len <= AC_DST_CAP) {
+                    if (rc == 1 && patched && patched_len <= AC_HBC_CAP) {
                         int wr_ok = 1;
                         for (size_t o = 0; o < patched_len; ) {
                             size_t chunk = patched_len - o;
@@ -913,7 +940,7 @@ void hermes_ui_poll(pid_t shell_pid, fn_remote_read_t r_read, fn_remote_write_t 
                     } else if (rc == 1) {
                         reply = 4; /* prelude-only fallback */
                         slog("[hermes_ui] WARN: patched NPXS40036 is %zu bytes, over the %u KiB buffer (hash=%s, src=%u) — injecting prelude only\n",
-                             patched_len, AC_DST_CAP / 1024u, hstr, flen);
+                             patched_len, AC_HBC_CAP / 1024u, hstr, flen);
                     } else if (rc == 0) {
                         int ov_rc = g_ov_dst ? hbc_patch_overlay(src, flen, &patched, &patched_len, msg, sizeof(msg)) : 0;
                         if (ov_rc == 1 && patched && patched_len <= OV_DST_CAP) {
@@ -940,6 +967,9 @@ void hermes_ui_poll(pid_t shell_pid, fn_remote_read_t r_read, fn_remote_write_t 
                         } else if (ov_rc == -1) {
                             slog("[hermes_ui] WARN: NPXS40297 overlay patch failed (hash=%s, len=%u): %s\n",
                                  hstr, flen, msg);
+                        } else if (hbc_has_string(src, flen, CC_MARKER)) {
+                            reply = 6; /* CC SCRIPT */
+                            slog("[hermes_ui] adding script to NPXS40003 (hash=%s, len=%u)\n", hstr, flen);
                         } else {
                             add_skip_hash(shell_pid, r_read, r_write, shash);
                             slog("[hermes_ui] skipped non-target HBC (hash=%s, len=%u)\n", hstr, flen);

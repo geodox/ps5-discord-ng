@@ -57,7 +57,7 @@ struct hermes_ctx {
     uint8_t url_str[24];         /* 0x0b8: libc++ SSO string "dng" */
 
     /* Dynamic patch handshake + positive/negative sourceHash cache */
-    uint64_t req_status;         /* 0x0d0: 0=idle, 1=pending, 2=ac_ready, 3=skip, 4=ac_pre_only, 5=ov_ready, 7=claimed */
+    uint64_t req_status;         /* 0x0d0: 0=idle, 1=pending, 2=ac_ready, 3=skip, 4=ac_pre_only, 5=ov_ready, 6=cc_script, 7=claimed */
     uint64_t req_src_ptr;        /* 0x0d8 */
     uint64_t req_src_sz;         /* 0x0e0 */
     uint64_t dyn_built;          /* 0x0e8: 1 if ac_dst holds patched NPXS40036 */
@@ -79,6 +79,14 @@ struct hermes_ctx {
     struct jsi_buf_obj pre_ov_buf;  /* 0x2b8 */
     struct shared_holder pre_ov_sh; /* 0x2d0 */
     uint64_t cnt_swapped_ov;     /* 0x2e0 */
+};
+
+/* NPXS40003 (rnps-control-center) script, written by hermes_ui.c after the cave
+ * code with the JS right behind it. */
+#define CC_SCRIPT_OFF 0x1000u
+struct cc_script {
+    struct jsi_buf_obj buf;
+    struct shared_holder sh;
 };
 
 /* static: forces RIP-relative access. As a global (even hidden) the compiler went
@@ -204,6 +212,13 @@ void *hook_eval_js(void *sret, void *rt, const void *buf_holder, const void *url
                             orig(tmp_sret, rt, (const void *)&g_ctx.pre_ov_sh, (const void *)g_ctx.url_str);
                             g_ctx.cnt_swapped_ov++;
                             return orig(sret, rt, (const void *)&g_ctx.ov_sh, url);
+                        }
+                        if (st == 6) {
+                            /* NPXS40003 runs unpatched after its script. */
+                            uint8_t tmp_sret[32];
+                            const struct cc_script *cc = (const void *)((const uint8_t *)&g_ctx + CC_SCRIPT_OFF);
+                            orig(tmp_sret, rt, (const void *)&cc->sh, (const void *)g_ctx.url_str);
+                            return orig(sret, rt, buf_holder, url);
                         }
                         if (st == 4) {
                             /* Prelude-only fallback: NPXS40036 patch failed/oversized,
