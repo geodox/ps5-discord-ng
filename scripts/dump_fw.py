@@ -141,7 +141,9 @@ class PS5Dbg:
         self._status("aob_multi ack")
         self.s.sendall(blob)
         self._status("aob_multi")
-        return [self._u64() for _ in patterns]
+        hits = [self._u64() for _ in patterns]
+        self._status("aob_multi done")
+        return hits
 
 
 def read_all(d, pid, addr, length, chunk=0x40000):
