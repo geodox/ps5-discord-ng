@@ -8,6 +8,7 @@ extern "C" {
 #include "stream_rtp.h"
 #include "stream_ws.h"
 }
+#include "dave_link.h"
 #include "stream_chat.h"
 
 #include <nlohmann/json.hpp>
@@ -563,20 +564,6 @@ static void *audio_pump_thread(void *arg) {
     return NULL;
 }
 
-static void ws_send_json(stream_ws_t *ws, const json &j) {
-    if (!ws) return;
-    std::string s = j.dump();
-    stream_ws_send_text(ws, s.c_str(), s.size());
-}
-
-static void ws_send_dave_bin(stream_ws_t *ws, uint8_t op, const uint8_t *payload, size_t len) {
-    if (!ws) return;
-    std::vector<uint8_t> buf(1 + len);
-    buf[0] = op;
-    if (len > 0 && payload) memcpy(buf.data() + 1, payload, len);
-    stream_ws_send_binary(ws, buf.data(), buf.size());
-}
-
 /* ---- Stream Voice Gateway v8 Session Thread ---- */
 static void *stream_session_thread(void *arg) {
     (void)arg;
@@ -639,12 +626,7 @@ static void *stream_session_thread(void *arg) {
     uint64_t last_hb = now_ms();
     int64_t seq_ack = -1;
 
-    uint64_t dave_group_id = 0;
-    if (!channel_id.empty()) {
-        dave_group_id = strtoull(channel_id.c_str(), NULL, 10);
-    } else if (!server_id.empty()) {
-        dave_group_id = strtoull(server_id.c_str(), NULL, 10) - 1ULL;
-    }
+    dave_link link = {vws, dave, dave_group_id(channel_id, server_id), self_uid, 0, 0};
 
     /* Send Voice OP 0 IDENTIFY */
     json ident = {
@@ -755,33 +737,7 @@ static void *stream_session_thread(void *arg) {
             size_t plen = len - 3;
             seq_ack = (int64_t)seq;
 
-            if (vop == 25) {
-                stream_dave_on_external_sender(dave, payload, plen);
-            } else if (vop == 27) {
-                uint8_t *cw = NULL;
-                size_t cw_len = 0;
-                stream_dave_on_proposals(dave, payload, plen, &cw, &cw_len);
-                if (cw && cw_len > 0) {
-                    ws_send_dave_bin(vws, 28, cw, cw_len);
-                    free(cw);
-                }
-            } else if (vop == 29 || vop == 30) {
-                uint16_t tid = 0;
-                int send_ready = 0, invalid = 0;
-                if (vop == 29) stream_dave_on_commit(dave, payload, plen, &tid, &send_ready, &invalid);
-                else           stream_dave_on_welcome(dave, payload, plen, &tid, &send_ready, &invalid);
-                if (invalid) {
-                    ws_send_json(vws, {{"op", 31}, {"d", {{"transition_id", tid}}}});
-                    uint8_t *kp = NULL; size_t kp_len = 0;
-                    stream_dave_init(dave, 1, dave_group_id, self_uid.c_str(),
-                                     video_ssrc, audio_ssrc, &kp, &kp_len);
-                    if (kp && kp_len > 0) { ws_send_dave_bin(vws, 26, kp, kp_len); free(kp); }
-                } else if (send_ready) {
-                    ws_send_json(vws, {{"op", 23}, {"d", {{"transition_id", tid}}}});
-                } else if (tid == 0) {
-                    g_stream_force_kf.store(1);
-                }
-            }
+            if (dave_link_binary(link, vop, payload, plen)) g_stream_force_kf.store(1);
         } else if (op_ws == WS_OP_TEXT) {
             json msg = json::parse((const char *)buf, (const char *)buf + len, nullptr, false);
             if (!msg.is_discarded() && msg.contains("op")) {
@@ -806,6 +762,8 @@ static void *stream_session_thread(void *arg) {
                         video_ssrc = audio_ssrc + 1;
                         rtx_ssrc   = audio_ssrc + 2;
                     }
+                    link.video_ssrc = video_ssrc;
+                    link.audio_ssrc = audio_ssrc;
                     slog("[stream] Voice READY sfu=%s:%u a_ssrc=%u v_ssrc=%u rtx=%u\n",
                          sfu_ip.c_str(), (unsigned)sfu_port, audio_ssrc, video_ssrc, rtx_ssrc);
 
@@ -850,14 +808,7 @@ static void *stream_session_thread(void *arg) {
                         stream_rtp_set_key(rtp, sk);
                     }
 
-                    uint8_t *kp = NULL;
-                    size_t kp_len = 0;
-                    stream_dave_init(dave, dave_ver, dave_group_id, self_uid.c_str(),
-                                     video_ssrc, audio_ssrc, &kp, &kp_len);
-                    if (kp && kp_len > 0) {
-                        ws_send_dave_bin(vws, 26, kp, kp_len);
-                        free(kp);
-                    }
+                    dave_link_start(link, dave_ver);
 
                     /* OP 5 SPEAKING (SOUNDSHARE = 2) */
                     ws_send_json(vws, {
@@ -939,28 +890,8 @@ static void *stream_session_thread(void *arg) {
                     if (d.contains("user_id") && d["user_id"].is_string()) {
                         stream_dave_remove_user(dave, d["user_id"].get<std::string>().c_str());
                     }
-                } else if (vop == 21) { /* DAVE_PREPARE_TRANSITION */
-                    uint16_t tid = (uint16_t)d.value("transition_id", 0);
-                    uint16_t pv  = (uint16_t)d.value("protocol_version", 0);
-                    if (stream_dave_prepare_transition(dave, tid, pv)) {
-                        ws_send_json(vws, {{"op", 23}, {"d", {{"transition_id", tid}}}});
-                    } else if (tid == 0) {
-                        /* Applied immediately: viewers need an IDR under the new keys. */
-                        g_stream_force_kf.store(1);
-                    }
-                } else if (vop == 22) { /* DAVE_EXECUTE_TRANSITION */
-                    uint16_t tid = (uint16_t)d.value("transition_id", 0);
-                    stream_dave_execute_transition(dave, tid);
+                } else if (dave_link_json(link, vop, d)) {
                     g_stream_force_kf.store(1);
-                } else if (vop == 24) { /* DAVE_PREPARE_EPOCH */
-                    uint16_t ep = (uint16_t)d.value("epoch", 0);
-                    uint16_t pv = (uint16_t)d.value("protocol_version", 0);
-                    uint8_t *kp = NULL; size_t kp_len = 0;
-                    stream_dave_prepare_epoch(dave, ep, pv, &kp, &kp_len);
-                    if (kp && kp_len > 0) {
-                        ws_send_dave_bin(vws, 26, kp, kp_len);
-                        free(kp);
-                    }
                 }
             }
         }
