@@ -159,6 +159,15 @@ static stream_http_logout_fn g_reload_ui_fn;
 void stream_http_set_logout_handler(stream_http_logout_fn fn) { g_logout_fn = fn; }
 void stream_http_set_reload_ui_handler(stream_http_logout_fn fn) { g_reload_ui_fn = fn; }
 
+/* Browsers only let a page add this header with our permission, which we never
+ * give. Looks at the headers only, since a page controls the body. */
+static int has_action(const char *req, const char *action) {
+    char line[64];
+    snprintf(line, sizeof(line), "\r\nX-DNG-Action: %s", action);
+    const char *hit = strcasestr(req, line), *end = strstr(req, "\r\n\r\n");
+    return hit && (!end || hit < end);
+}
+
 static void handle_client(int cfd) {
     char req[2048];
     struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
@@ -362,7 +371,7 @@ static void handle_client(int cfd) {
     } else if (strcmp(method, "POST") == 0 && strcmp(path, "/api/reload_shellui") == 0) {
         char msg[256] = "Reload is not available.";
         int ok = 0;
-        if (!strcasestr(req, "\r\nX-DNG-Action: reload_shellui")) {
+        if (!has_action(req, "reload_shellui")) {
             snprintf(msg, sizeof(msg), "Missing confirmation header.");
         } else if (g_reload_ui_fn) {
             ok = (g_reload_ui_fn(msg, sizeof(msg)) == 0);
@@ -377,7 +386,7 @@ static void handle_client(int cfd) {
          * server never approves, so another web page can't sign the user out. */
         char msg[256] = "Sign-out is not available.", resp[400];
         int ok = 0;
-        if (!strcasestr(req, "\r\nX-DNG-Action: logout")) {
+        if (!has_action(req, "logout")) {
             snprintf(msg, sizeof(msg), "Missing confirmation header.");
         } else if (g_logout_fn) {
             ok = (g_logout_fn(msg, sizeof(msg)) == 0);
