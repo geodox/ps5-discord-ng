@@ -43,6 +43,14 @@ int stream_https_request(const char *host, const char *method, const char *path,
                          const char *headers, const char *body,
                          char **out_body, size_t max_body);
 
+/* GET a file. Like stream_https_request, plus the body's length for binary data. */
+int stream_https_get(const char *host, const char *path, char **out_body, size_t *out_len, size_t max_body);
+
+/* PUT size bytes from file_fd. Keeps *sent up to date and stops when *cancel is
+ * set. Returns the HTTP status, or -1. */
+int stream_https_put_file(const char *host, const char *path, int file_fd, uint64_t size,
+                          volatile uint64_t *sent, volatile int *cancel);
+
 /* Current real UTC epoch milliseconds, synced from Discord's HTTP 101 Date header. */
 int64_t stream_ws_utc_now_ms(void);
 

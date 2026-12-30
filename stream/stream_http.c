@@ -1,6 +1,9 @@
 #include "stream_http.h"
+#include "stream_audio.h"
+#include "stream_chat.h"
 #include "stream_gw.h"
 #include "stream_log.h"
+#include "stream_upload.h"
 #include "update_check.h"
 #include "version.h"
 #include "web_panel.h"
@@ -9,10 +12,12 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const char *state_str(stream_state_t s) {
@@ -168,6 +173,162 @@ static int has_action(const char *req, const char *action) {
     return hit && (!end || hit < end);
 }
 
+/* Copies a header's value, or "" when the request doesn't have it. */
+static void get_header(const char *req, const char *name, char *out, size_t cap) {
+    char line[32];
+    snprintf(line, sizeof(line), "\r\n%s: ", name);
+    const char *v = strcasestr(req, line), *end = strstr(req, "\r\n\r\n");
+    out[0] = '\0';
+    if (v && (!end || v < end)) snprintf(out, cap, "%.*s", (int)strcspn(v + strlen(line), "\r\n"), v + strlen(line));
+}
+
+#define CHAT_STACK_BYTES (1024 * 1024) /* encoding audio doesn't fit in the default 64 KB */
+
+struct chat_request {
+    int fd;
+    size_t len;
+    char data[16384];
+};
+
+/* Reads the rest of a request whose headers and body arrived in pieces.
+ * Cuts the headers off at the blank line and returns the body, or NULL when it
+ * is incomplete or too big. */
+static char *read_body(struct chat_request *r) {
+    char *sep;
+    while (!(sep = strstr(r->data, "\r\n\r\n"))) {
+        ssize_t n = recv(r->fd, r->data + r->len, sizeof(r->data) - 1 - r->len, 0);
+        if (n <= 0) return NULL;
+        r->len += (size_t)n;
+        r->data[r->len] = '\0';
+    }
+    char *body = sep + 4;
+    const char *cl = strcasestr(r->data, "\r\nContent-Length:");
+    size_t want = cl && cl < sep ? strtoul(cl + 17, NULL, 10) : 0;
+    if (want >= sizeof(r->data) - (size_t)(body - r->data)) return NULL;
+    while (r->len < (size_t)(body - r->data) + want) {
+        ssize_t n = recv(r->fd, r->data + r->len, sizeof(r->data) - 1 - r->len, 0);
+        if (n <= 0) return NULL;
+        r->len += (size_t)n;
+        r->data[r->len] = '\0';
+    }
+    *sep = '\0';
+    body[want] = '\0';
+    return body;
+}
+
+static int from_console(int fd) {
+    struct sockaddr_in peer;
+    socklen_t len = sizeof(peer);
+    return getpeername(fd, (struct sockaddr *)&peer, &len) == 0 && ntohl(peer.sin_addr.s_addr) == INADDR_LOOPBACK;
+}
+
+/* The console's own UI is the only client allowed to read or send chat. The
+ * custom header keeps web pages open in the console's browser out. */
+static int chat_allowed(int fd, const char *req) {
+    return from_console(fd) && has_action(req, "chat");
+}
+
+/* Serves a file with byte ranges, which media players ask for. */
+static void send_file(int fd, const char *req, const char *path, const char *ctype) {
+    FILE *f = fopen(path, "rb");
+    struct stat st;
+    if (!f || fstat(fileno(f), &st) != 0 || st.st_size == 0) {
+        if (f) fclose(f);
+        send_http(fd, 404, "text/plain", "Not Found", 9);
+        return;
+    }
+    long long size = st.st_size, from = 0, to = size - 1;
+    char range[64], content_range[96] = "", buf[16384];
+    get_header(req, "Range", range, sizeof(range));
+    int partial = sscanf(range, "bytes=%lld-%lld", &from, &to) >= 1;
+    if (from < 0 || from >= size) from = 0;
+    if (to < from || to >= size) to = size - 1;
+    if (partial)
+        snprintf(content_range, sizeof(content_range), "Content-Range: bytes %lld-%lld/%lld\r\n", from, to, size);
+    int hlen = snprintf(buf, sizeof(buf),
+        "HTTP/1.1 %s\r\n"
+        "Content-Type: %s\r\n"
+        "Accept-Ranges: bytes\r\n"
+        "%s"
+        "Content-Length: %lld\r\n"
+        "Connection: close\r\n\r\n", partial ? "206 Partial Content" : "200 OK", ctype, content_range, to - from + 1);
+    long long left = strncmp(req, "HEAD ", 5) == 0 ? 0 : to - from + 1;
+    int ok = send(fd, buf, (size_t)hlen, 0) == hlen && fseek(f, (long)from, SEEK_SET) == 0;
+    while (ok && left > 0) {
+        size_t n = fread(buf, 1, left < (long long)sizeof(buf) ? (size_t)left : sizeof(buf), f);
+        ok = n > 0 && send(fd, buf, n, 0) == (ssize_t)n;
+        left -= (long long)n;
+    }
+    fclose(f);
+}
+
+/* Runs on its own thread, since Discord can take seconds to answer and the
+ * overlay polls this server the whole time. */
+static void *chat_thread(void *arg) {
+    struct chat_request *r = arg;
+    char method[16] = {0}, path[384] = {0}, channel[24], message[24], emoji[64], emoji_id[24], query[128], guild[24];
+    char *out = NULL, *body = read_body(r);
+    int status = 404;
+    sscanf(r->data, "%15s %383s", method, path);
+    parse_qstr(path, "channel", channel, sizeof(channel));
+    parse_qstr(path, "message", message, sizeof(message));
+    parse_qstr(path, "emoji", emoji, sizeof(emoji));
+    parse_qstr(path, "emoji_id", emoji_id, sizeof(emoji_id));
+    parse_qstr(path, "q", query, sizeof(query));
+    parse_qstr(path, "guild", guild, sizeof(guild));
+    int post = strcmp(method, "POST") == 0;
+
+    /* The player can't add our header, so this only checks who is asking. */
+    if (body && from_console(r->fd) && strncmp(path, "/api/chat/audio.webm", 21) == 0) {
+        send_file(r->fd, r->data, STREAM_AUDIO_WEBM, "video/webm");
+        close(r->fd);
+        free(r);
+        return NULL;
+    }
+
+    if (!body) status = 400;
+    else if (!chat_allowed(r->fd, r->data)) status = 403;
+    else if (strcmp(path, "/api/chat/channels") == 0) status = stream_chat_channels(&out);
+    else if (strncmp(path, "/api/chat/voice_channels?", 25) == 0) status = stream_chat_voice_channels(guild, &out);
+    else if (strncmp(path, "/api/chat/messages?", 19) == 0) status = stream_chat_messages(channel, message, &out);
+    else if (strncmp(path, "/api/chat/gifs?", 15) == 0) status = stream_chat_gifs(query, &out);
+    else if (post && strncmp(path, "/api/chat/send?", 15) == 0) status = stream_chat_send(channel, message, body, &out);
+    else if (strcmp(path, "/api/chat/files") == 0) status = stream_upload_files(&out);
+    else if (strcmp(path, "/api/chat/upload_status") == 0) status = stream_upload_status(&out);
+    else if (post && strcmp(path, "/api/chat/upload_cancel") == 0) status = stream_upload_cancel(&out);
+    else if (post && strncmp(path, "/api/chat/upload?", 17) == 0) status = stream_upload_start(channel, message, body, &out);
+    else if (post && strcmp(path, "/api/chat/audio") == 0) status = stream_audio_convert(body, &out);
+    else if (post && strncmp(path, "/api/chat/react?", 16) == 0)
+        status = stream_chat_react(channel, message, emoji, emoji_id, (int)parse_qparam(path, "on", 1), &out);
+
+    const char *resp = out ? out : "{\"ok\":false,\"error\":\"Request refused.\"}";
+    send_http(r->fd, status, "application/json", resp, strlen(resp));
+    free(out);
+    close(r->fd);
+    free(r);
+    return NULL;
+}
+
+/* Takes over cfd. */
+static void start_chat_thread(int cfd, const char *req, size_t n) {
+    struct chat_request *r = calloc(1, sizeof(*r));
+    pthread_attr_t attr;
+    pthread_t th;
+    if (r) {
+        r->fd = cfd;
+        r->len = n;
+        memcpy(r->data, req, n);
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_attr_setstacksize(&attr, CHAT_STACK_BYTES);
+        int rc = pthread_create(&th, &attr, chat_thread, r);
+        pthread_attr_destroy(&attr);
+        if (rc == 0) return;
+    }
+    free(r);
+    close(cfd);
+}
+
 static void handle_client(int cfd) {
     char req[2048];
     struct timeval tv = { .tv_sec = 2, .tv_usec = 0 };
@@ -178,6 +339,11 @@ static void handle_client(int cfd) {
 
     char method[16] = {0}, path[256] = {0};
     sscanf(req, "%15s %255s", method, path);
+
+    if (strncmp(path, "/api/chat/", 10) == 0) {
+        start_chat_thread(cfd, req, (size_t)n);
+        return;
+    }
 
     if (strcmp(method, "OPTIONS") == 0) {
         send_http(cfd, 204, "text/plain", "", 0);

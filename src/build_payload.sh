@@ -36,8 +36,13 @@ for f in stream_log stream_avcap stream_ws stream_dave stream_rtp stream_http di
     OBJS+=("$BUILD/$f.o")
 done
 
-"$CXX" $CXXFLAGS -c "$STREAM/stream_gw.cpp" -o "$BUILD/stream_gw.o"
-OBJS+=("$BUILD/stream_gw.o")
+"$CC" $CFLAGS -DSTB_VORBIS_NO_STDIO -w -c "$PREFIX/include/stb_vorbis.c" -o "$BUILD/stb_vorbis.o"
+OBJS+=("$BUILD/stb_vorbis.o")
+
+for f in stream_gw stream_chat stream_upload stream_audio; do
+    "$CXX" $CXXFLAGS -c "$STREAM/$f.cpp" -o "$BUILD/$f.o"
+    OBJS+=("$BUILD/$f.o")
+done
 
 # Route every SDK kernel read/write entry point through kmem_lock.c (see kmem_lock.h).
 KMEM_WRAP=""

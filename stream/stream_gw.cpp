@@ -8,6 +8,7 @@ extern "C" {
 #include "stream_rtp.h"
 #include "stream_ws.h"
 }
+#include "stream_chat.h"
 
 #include <nlohmann/json.hpp>
 #include <openssl/aead.h>
@@ -1037,43 +1038,12 @@ struct chat_toast {
 static std::vector<chat_toast> g_chat_toasts;
 
 static void push_chat_toast(const json &d) {
-    if (!d.is_object()) return;
-    std::string cid = d.value("channel_id", "");
-    int has_guild = (d.contains("guild_id") && d["guild_id"].is_string() &&
-                     !d["guild_id"].get<std::string>().empty()) ? 1 : 0;
-    int is_dm = !has_guild;
+    chat_message m = chat_parse_message(d);
+    std::string cid = chat_str(d, "channel_id"), text = m.text;
+    if (text.empty() && !m.media.empty()) text = "[Attachment]";
+    if (text.empty()) return;
+    int is_dm = chat_str(d, "guild_id").empty();
 
-    std::string author_id, author_name, avatar_url;
-    if (d.contains("author") && d["author"].is_object()) {
-        const auto &a = d["author"];
-        if (a.contains("id") && a["id"].is_string()) author_id = a["id"].get<std::string>();
-        if (a.contains("global_name") && a["global_name"].is_string() && !a["global_name"].get<std::string>().empty())
-            author_name = a["global_name"].get<std::string>();
-        else if (a.contains("username") && a["username"].is_string())
-            author_name = a["username"].get<std::string>();
-        if (a.contains("avatar") && a["avatar"].is_string() && !a["avatar"].get<std::string>().empty() && !author_id.empty()) {
-            avatar_url = "https://cdn.discordapp.com/avatars/" + author_id + "/" +
-                         a["avatar"].get<std::string>() + ".png?size=64";
-        }
-    }
-    if (d.contains("member") && d["member"].is_object()) {
-        const auto &m = d["member"];
-        if (m.contains("nick") && m["nick"].is_string() && !m["nick"].get<std::string>().empty())
-            author_name = m["nick"].get<std::string>();
-    }
-    if (author_name.empty()) author_name = "Discord";
-
-    std::string text = (d.contains("content") && d["content"].is_string()) ? d["content"].get<std::string>() : "";
-    if (text.empty()) {
-        if (d.contains("attachments") && d["attachments"].is_array() && !d["attachments"].empty())
-            text = "[Attachment]";
-        else if (d.contains("sticker_items") && d["sticker_items"].is_array() && !d["sticker_items"].empty())
-            text = "[Sticker]";
-        else if (d.contains("embeds") && d["embeds"].is_array() && !d["embeds"].empty())
-            text = "[Embed]";
-        else
-            return;
-    }
     for (char &c : text) {
         if (c == '\r' || c == '\n' || c == '\t') c = ' ';
     }
@@ -1086,17 +1056,10 @@ static void push_chat_toast(const json &d) {
 
     uint64_t now = now_ms();
     pthread_mutex_lock(&g_mtx);
-    int is_self = (!author_id.empty() && g_st.user_id[0] && author_id == g_st.user_id);
+    int is_self = (!m.author_id.empty() && g_st.user_id[0] && m.author_id == g_st.user_id);
     int is_vc_chat = (!cid.empty() && g_st.in_voice && g_st.channel_id[0] && cid == g_st.channel_id);
     if (!is_self && (is_dm || is_vc_chat)) {
-        chat_toast t;
-        t.id = d.value("id", "");
-        t.author = author_name;
-        t.avatar = avatar_url;
-        t.text = text;
-        t.dm = is_dm;
-        t.ts_ms = now;
-        g_chat_toasts.push_back(std::move(t));
+        g_chat_toasts.push_back({m.id, m.author, m.avatar, text, is_dm, now});
         while (g_chat_toasts.size() > 3) g_chat_toasts.erase(g_chat_toasts.begin());
     }
     pthread_mutex_unlock(&g_mtx);
@@ -1652,6 +1615,7 @@ static void *main_gw_thread(void *arg) {
                     } else if (op == 0 && msg.contains("t") && msg["t"].is_string()) {
                         std::string evt = msg["t"].get<std::string>();
                         const json &d = msg["d"];
+                        chat_on_event(evt, d, g_token);
 
                         if (evt == "READY") {
                             std::string uid = d.contains("user") ? d["user"].value("id", "") : "";

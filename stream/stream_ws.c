@@ -468,10 +468,11 @@ static size_t dechunk(char *buf, size_t len) {
     return out;
 }
 
-int stream_https_request(const char *host, const char *method, const char *path,
-                         const char *headers, const char *body,
-                         char **out_body, size_t max_body) {
+static int https_exchange(const char *host, const char *method, const char *path,
+                          const char *headers, const char *body,
+                          char **out_body, size_t *out_len, size_t max_body) {
     *out_body = NULL;
+    *out_len = 0;
     int fd;
     SSL_CTX *ctx;
     SSL *ssl;
@@ -530,12 +531,59 @@ int stream_https_request(const char *host, const char *method, const char *path,
     memmove(resp, b, len);
     resp[len] = '\0';
     *out_body = resp;
+    *out_len = len;
     resp = NULL;
 
 out:
     if (hdr) memset(hdr, 0, hcap); /* held the Authorization or CAPTCHA token */
     free(hdr);
     free(resp);
+    SSL_shutdown(ssl);
+    SSL_free(ssl);
+    SSL_CTX_free(ctx);
+    close(fd);
+    return status;
+}
+
+int stream_https_request(const char *host, const char *method, const char *path,
+                         const char *headers, const char *body,
+                         char **out_body, size_t max_body) {
+    size_t len;
+    return https_exchange(host, method, path, headers, body, out_body, &len, max_body);
+}
+
+int stream_https_get(const char *host, const char *path, char **out_body, size_t *out_len, size_t max_body) {
+    return https_exchange(host, "GET", path, NULL, NULL, out_body, out_len, max_body);
+}
+
+int stream_https_put_file(const char *host, const char *path, int file_fd, uint64_t size,
+                          volatile uint64_t *sent, volatile int *cancel) {
+    const size_t cap = 64 * 1024;
+    int fd, status = -1;
+    SSL_CTX *ctx;
+    SSL *ssl;
+    if (tls_open("upload", host, 443, &fd, &ctx, &ssl) != 0) return -1;
+
+    char *buf = malloc(cap);
+    int len = buf ? snprintf(buf, cap,
+        "PUT %s HTTP/1.1\r\n"
+        "Host: %s\r\n"
+        "Content-Type: application/octet-stream\r\n"
+        "Content-Length: %llu\r\n"
+        "Connection: close\r\n\r\n", path, host, (unsigned long long)size) : -1;
+    int ok = len > 0 && len < (int)cap && ssl_write_all(ssl, (const uint8_t *)buf, (size_t)len) == 0;
+    while (ok && *sent < size && !*cancel) {
+        uint64_t left = size - *sent;
+        ssize_t n = read(file_fd, buf, left < cap ? (size_t)left : cap);
+        ok = n > 0 && ssl_write_all(ssl, (const uint8_t *)buf, (size_t)n) == 0;
+        if (ok) *sent += (uint64_t)n;
+    }
+    if (ok && !*cancel) {
+        int n = SSL_read(ssl, buf, (int)cap - 1);
+        buf[n > 0 ? n : 0] = '\0';
+        if (sscanf(buf, "HTTP/%*s %d", &status) != 1) status = -1;
+    }
+    free(buf);
     SSL_shutdown(ssl);
     SSL_free(ssl);
     SSL_CTX_free(ctx);

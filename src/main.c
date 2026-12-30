@@ -1562,6 +1562,7 @@ int sceKernelSetProcessName(const char *name);
 int main(void) {
     sceKernelSetProcessName("ps5-discord-ng");
     kmem_lock_enable();
+    signal(SIGPIPE, SIG_IGN); /* clients of the web server can hang up any time */
 
     /* Seamless migration from legacy /data/discord_ng/ folder */
     if (access(DATA_DIR, F_OK) != 0 && access("/data/discord_ng", F_OK) == 0) {
