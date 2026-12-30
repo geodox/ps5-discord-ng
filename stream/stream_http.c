@@ -5,6 +5,7 @@
 #include "stream_log.h"
 #include "stream_upload.h"
 #include "update_check.h"
+#include "watch.h"
 #include "version.h"
 #include "web_panel.h"
 
@@ -304,6 +305,17 @@ static void *chat_thread(void *arg) {
         return NULL;
     }
 
+    if (body && from_console(r->fd) && strncmp(path, "/api/chat/live/", 15) == 0) {
+        size_t len = 0;
+        const char *ctype = "text/plain";
+        char *file = stream_watch_file(path + 15, &len, &ctype);
+        send_http(r->fd, file ? 200 : 404, ctype, file ? file : "", file ? len : 0);
+        free(file);
+        close(r->fd);
+        free(r);
+        return NULL;
+    }
+
     if (!body) status = 400;
     else if (!chat_allowed(r->fd, r->data)) status = 403;
     else if (strcmp(path, "/api/chat/channels") == 0) status = stream_chat_channels(&out);
@@ -315,6 +327,9 @@ static void *chat_thread(void *arg) {
     else if (strcmp(path, "/api/chat/upload_status") == 0) status = stream_upload_status(&out);
     else if (post && strcmp(path, "/api/chat/upload_cancel") == 0) status = stream_upload_cancel(&out);
     else if (post && strncmp(path, "/api/chat/upload?", 17) == 0) status = stream_upload_start(channel, message, body, &out);
+    else if (strcmp(path, "/api/chat/streams") == 0) status = stream_watch_list(&out);
+    else if (strcmp(path, "/api/chat/watch") == 0) status = post ? stream_watch_start(body, &out) : stream_watch_status(&out);
+    else if (post && strcmp(path, "/api/chat/unwatch") == 0) status = stream_watch_stop(&out);
     else if (post && strcmp(path, "/api/chat/audio") == 0) status = stream_audio_convert(body, &out);
     else if (post && strncmp(path, "/api/chat/react?", 16) == 0)
         status = stream_chat_react(channel, message, emoji, emoji_id, (int)parse_qparam(path, "on", 1), &out);

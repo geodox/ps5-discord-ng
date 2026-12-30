@@ -39,7 +39,7 @@ done
 "$CC" $CFLAGS -DSTB_VORBIS_NO_STDIO -w -c "$PREFIX/include/stb_vorbis.c" -o "$BUILD/stb_vorbis.o"
 OBJS+=("$BUILD/stb_vorbis.o")
 
-for f in stream_gw stream_chat stream_upload stream_audio dave_link watch_media; do
+for f in stream_gw stream_chat stream_upload stream_audio dave_link watch watch_media; do
     "$CXX" $CXXFLAGS -c "$STREAM/$f.cpp" -o "$BUILD/$f.o"
     OBJS+=("$BUILD/$f.o")
 done

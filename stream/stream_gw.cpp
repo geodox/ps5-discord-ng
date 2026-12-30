@@ -9,7 +9,9 @@ extern "C" {
 #include "stream_ws.h"
 }
 #include "dave_link.h"
+#include "stream_bridge.h"
 #include "stream_chat.h"
+#include "watch.h"
 
 #include <nlohmann/json.hpp>
 #include <openssl/aead.h>
@@ -1064,6 +1066,19 @@ static void cache_single_guild(const json &g) {
     pthread_mutex_unlock(&g_mtx);
 }
 
+/* Tells watch.cpp about every voice state in an event. */
+static void track_streams(const std::string &evt, const json &d) {
+    if (evt == "VOICE_STATE_UPDATE") {
+        watch_voice_state(d, chat_str(d, "guild_id"));
+        return;
+    }
+    if ((evt != "READY" && evt != "READY_SUPPLEMENTAL") || !d.contains("guilds") || !d["guilds"].is_array()) return;
+    for (const auto &g : d["guilds"]) {
+        if (!g.is_object() || !g.contains("voice_states") || !g["voice_states"].is_array()) continue;
+        for (const auto &vs : g["voice_states"]) watch_voice_state(vs, chat_str(g, "id"));
+    }
+}
+
 /* Finds the user's own voice state in d.guilds[].voice_states (READY or
  * READY_SUPPLEMENTAL). Returns true and fills the IDs when found. */
 static bool find_self_voice(const json &d, const std::string &uid,
@@ -1310,7 +1325,7 @@ static void *main_gw_thread(void *arg) {
                 use_bridge_now = g_use_bridge;
                 do_delete = 1;
             }
-            if (g_use_bridge && !g_stream_thr_running) {
+            if ((g_use_bridge && !g_stream_thr_running) || watch_waiting()) {
                 dd_bridge_ctx bctx;
                 if (bridge_read(&bctx) == 0) {
                     if (bctx.sc_seq != g_dd_last_sc_seq) {
@@ -1318,7 +1333,9 @@ static void *main_gw_thread(void *arg) {
                         bctx.sc_stream_key[sizeof(bctx.sc_stream_key) - 1] = '\0';
                         bctx.sc_rtc_server_id[sizeof(bctx.sc_rtc_server_id) - 1] = '\0';
                         bctx.sc_rtc_channel_id[sizeof(bctx.sc_rtc_channel_id) - 1] = '\0';
-                        if (!bctx.sc_rtc_server_id[0] || !bctx.sc_rtc_channel_id[0]) {
+                        if (watch_on_create(bctx.sc_stream_key, bctx.sc_rtc_server_id, bctx.sc_rtc_channel_id)) {
+                            /* someone else's stream, not ours */
+                        } else if (!bctx.sc_rtc_server_id[0] || !bctx.sc_rtc_channel_id[0]) {
                             /* Seen right after STREAM_DELETE: no RTC server yet. Accepting it
                              * would mark a stream as created with nothing to connect to. */
                             /* The key ends in the streamer's user id; the logger masks
@@ -1353,12 +1370,15 @@ static void *main_gw_thread(void *arg) {
                         g_dd_last_ssu_seq = bctx.ssu_seq;
                         bctx.ssu_endpoint[sizeof(bctx.ssu_endpoint) - 1] = '\0';
                         bctx.ssu_token[sizeof(bctx.ssu_token) - 1] = '\0';
-                        g_stream_endpoint = bctx.ssu_endpoint;
-                        g_stream_token    = bctx.ssu_token;
-                        if (!g_stream_endpoint.empty() && !g_stream_token.empty()) {
-                            g_have_stream_server = 1;
+                        bctx.ssu_stream_key[sizeof(bctx.ssu_stream_key) - 1] = '\0';
+                        if (!watch_on_server(bctx.ssu_stream_key, bctx.ssu_endpoint, bctx.ssu_token)) {
+                            g_stream_endpoint = bctx.ssu_endpoint;
+                            g_stream_token    = bctx.ssu_token;
+                            if (!g_stream_endpoint.empty() && !g_stream_token.empty()) {
+                                g_have_stream_server = 1;
+                            }
+                            slog("[bridge] STREAM_SERVER_UPDATE endpoint=%s\n", g_stream_endpoint.c_str());
                         }
-                        slog("[bridge] STREAM_SERVER_UPDATE endpoint=%s\n", g_stream_endpoint.c_str());
                     }
                 }
             }
@@ -1547,6 +1567,7 @@ static void *main_gw_thread(void *arg) {
                         std::string evt = msg["t"].get<std::string>();
                         const json &d = msg["d"];
                         chat_on_event(evt, d, g_token);
+                        track_streams(evt, d);
 
                         if (evt == "READY") {
                             std::string uid = d.contains("user") ? d["user"].value("id", "") : "";
@@ -1832,6 +1853,26 @@ extern "C" void stream_gw_request_stop(void) {
     g_stream_stop.store(1);
     if (g_st.state == STREAM_STATE_LIVE || g_st.state == STREAM_STATE_CONNECTING)
         g_st.state = STREAM_STATE_STOPPING;
+    pthread_mutex_unlock(&g_mtx);
+}
+
+/* Skips answers from before this request, so an old one can't be taken for ours. */
+bool stream_gw_bridge_request(const json &j) {
+    dd_bridge_ctx ctx;
+    pthread_mutex_lock(&g_mtx);
+    bool ready = bridge_read(&ctx) == 0 && ctx.gw_ws != 0;
+    if (ready && !g_use_bridge) {
+        g_dd_last_sc_seq = ctx.sc_seq;
+        g_dd_last_ssu_seq = ctx.ssu_seq;
+    }
+    pthread_mutex_unlock(&g_mtx);
+    return ready && bridge_send_json(j) == 0;
+}
+
+void stream_gw_voice_identity(std::string &user_id, std::string &session_id) {
+    pthread_mutex_lock(&g_mtx);
+    user_id = g_st.user_id;
+    session_id = g_voice_session_id;
     pthread_mutex_unlock(&g_mtx);
 }
 
