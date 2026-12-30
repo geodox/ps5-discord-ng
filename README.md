@@ -16,7 +16,7 @@ Everything runs in memory from a single ELF payload — a reboot returns your co
 [![Discord](https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/VEAsPEMkYg)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/geodox)
 
-[**Before Installing**](#before-installing) · [**Installation**](#installation) · [**Voice Overlay**](#voice-overlay) · [**Go Live**](#go-live-streaming) · [**FAQ**](#faq)
+[**Before Installing**](#before-installing) · [**Installation**](#installation) · [**Voice Overlay**](#voice-overlay) · [**Text Chat**](#text-chat) · [**Go Live**](#go-live-streaming) · [**FAQ**](#faq)
 
 </div>
 
@@ -89,6 +89,17 @@ Shows your active voice channel on screen over games and the Home screen: who is
 <div align="center">
 <img src="assets/voice-overlay.jpg" alt="Discord voice overlay on the PS5 Home screen, with a LIVE badge, voice members and a chat popup" width="760">
 </div>
+
+### Text Chat
+
+Read and write Discord text channels and DMs from Game Base. Open a server in the **Discord** tab and pick **Text channels** at the top, or open a DM and press **Messages**. During a call, use the chat button in the Voice Chat panel.
+
+Server pages also list every voice channel you can see. The PS5 leaves them out in big servers.
+
+- **Messages:** Scroll up for older messages. Press a message to reply, react or ping its author.
+- **Media:** Pictures, GIFs and videos open full screen. Voice messages and MP3, WAV, FLAC and OGG files play in the chat.
+- **Sending files:** **File** lists pictures, videos and audio from the console's captures, USB drives and `/data/discord-ng/uploads`. Discord's upload limit applies.
+- **Limits:** Recording voice messages isn't supported. The chat only answers requests from the console itself, so it can't be used from the web UI.
 
 ### Go Live Streaming
 
