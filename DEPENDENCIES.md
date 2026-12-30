@@ -17,6 +17,7 @@ License texts for the libraries are in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LI
 | [Opus](https://github.com/xiph/opus) | 1.5.2 (`ddbe483`) | BSD-3-Clause | Converting audio attachments, and backup audio encoder when the PS5's own is unavailable |
 | [dr_libs](https://github.com/mackron/dr_libs) | `dfbebc3` | MIT No Attribution | Playing MP3, WAV and FLAC files from chat |
 | [stb_vorbis](https://github.com/nothings/stb) | 1.25 (`2186693`) | MIT | Playing Ogg Vorbis files from chat |
+| [vo-aacenc](https://github.com/mstorsjo/vo-aacenc) | `a277487` | Apache-2.0 | Sound of the streams you watch |
 
 The script makes two small source changes: BoringSSL gets its random bytes from `arc4random_buf` instead of `getentropy`, and two mlspp libraries this project doesn't use are left out of the build.
 

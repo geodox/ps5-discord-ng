@@ -60,6 +60,7 @@ done
     "$PREFIX/lib/libbytes.a" \
     "$PREFIX/lib/libtls_syntax.a" \
     "$PREFIX/lib/libopus.a" \
+    "$PREFIX/lib/libvo-aacenc.a" \
     "$PREFIX/lib/libssl.a" \
     "$PREFIX/lib/libcrypto.a" \
     -lpthread -lkernel_sys \

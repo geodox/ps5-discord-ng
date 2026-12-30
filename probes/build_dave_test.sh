@@ -28,6 +28,7 @@ fetch json      https://github.com/nlohmann/json.git     322063822f66533bb81ef8e
 fetch opus      https://github.com/xiph/opus.git         ddbe48383984d56acd9e1ab6a090c54ca6b735a6 # v1.5.2
 fetch dr_libs   https://github.com/mackron/dr_libs.git   dfbebc36e7a17a0f9511798c1bd77d96f0e74413
 fetch stb       https://github.com/nothings/stb.git       21866938dc8288aec83f31bb02e655a0d3847cd7
+fetch vo-aacenc https://github.com/mstorsjo/vo-aacenc.git a277487e051e92e99a532294eed3c673f4d879f2
 
 sed -i 's/if (getentropy(out, todo) != 0) {/arc4random_buf(out, todo); if (0) {/' boringssl/crypto/rand/getentropy.cc
 sed -i '/add_subdirectory(mls_ds)/d; /add_subdirectory(mls_vectors)/d' mlspp/lib/CMakeLists.txt || true
@@ -119,6 +120,18 @@ fi
 echo "=== 6. dr_libs and stb_vorbis (sources only) ==="
 mkdir -p "$PFX/include"
 cp dr_libs/dr_flac.h dr_libs/dr_mp3.h dr_libs/dr_wav.h stb/stb_vorbis.c "$PFX/include/"
+
+echo "=== 7. vo-aacenc ==="
+if [ ! -f "$PFX/lib/libvo-aacenc.a" ]; then
+  rm -rf build-vo-aacenc
+  mkdir -p build-vo-aacenc "$PFX/include/vo-aacenc"
+  for f in vo-aacenc/aacenc/src/*.c vo-aacenc/aacenc/basic_op/*.c vo-aacenc/common/cmnMemory.c; do
+    prospero-clang -O2 -w -Ivo-aacenc/aacenc/inc -Ivo-aacenc/aacenc/basic_op -Ivo-aacenc/common/include \
+      -c "$f" -o "build-vo-aacenc/$(basename "$f" .c).o"
+  done
+  prospero-ar rcs "$PFX/lib/libvo-aacenc.a" build-vo-aacenc/*.o
+  cp vo-aacenc/common/include/{cmnMemory,voAAC,voAudio,voIndex,voMem,voType}.h "$PFX/include/vo-aacenc/"
+fi
 
 echo "=== SUCCESS ==="
 ls -lh "$PFX/lib/"*.a
