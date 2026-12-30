@@ -1,6 +1,5 @@
-#include <arpa/inet.h>
 #include <errno.h>
-#include <netdb.h>
+#include <openssl/ssl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,74 +122,21 @@ static int json_get_int(const char *json, const char *key, int *out) {
 /* ---- TLS socket helpers ---- */
 struct tls_conn {
     int fd;
-    void *ctx;
-    void *ssl;
+    SSL_CTX *ctx;
+    SSL *ssl;
 };
 
 static void tls_close(struct tls_conn *c) {
-    if (c->ssl) { g_ssl.SSL_free(c->ssl); c->ssl = NULL; }
-    if (c->ctx) { g_ssl.SSL_CTX_free(c->ctx); c->ctx = NULL; }
-    if (c->fd >= 0) { close(c->fd); c->fd = -1; }
-}
-
-/* On failure, writes which step failed (DNS, TCP or TLS) to why and logs it. */
-static int tls_connect(struct tls_conn *c, const char *host, const char *port,
-                       char *why, size_t why_cap) {
-    memset(c, 0, sizeof(*c));
-    c->fd = -1;
-
-    struct addrinfo hints, *res = NULL;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    int gai = getaddrinfo(host, port, &hints, &res);
-    if (gai != 0 || !res) {
-        snprintf(why, why_cap, "DNS lookup for %s failed (error %d)", host, gai);
-        slog("[auth] %s\n", why);
-        return -1;
-    }
-
-    int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
-    if (fd < 0) {
-        snprintf(why, why_cap, "socket() failed (errno %d)", errno);
-        slog("[auth] %s\n", why);
-        freeaddrinfo(res);
-        return -1;
-    }
-    struct timeval tv = { .tv_sec = 10, .tv_usec = 0 };
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-
-    if (connect(fd, res->ai_addr, res->ai_addrlen) != 0) {
-        snprintf(why, why_cap, "could not connect to %s:%s (errno %d)", host, port, errno);
-        slog("[auth] %s\n", why);
-        close(fd);
-        freeaddrinfo(res);
-        return -1;
-    }
-    freeaddrinfo(res);
-    c->fd = fd;
-
-    c->ctx = g_ssl.SSL_CTX_new(g_ssl.TLS_client_method());
-    if (!c->ctx) { snprintf(why, why_cap, "SSL_CTX_new failed"); tls_close(c); return -1; }
-    c->ssl = g_ssl.SSL_new(c->ctx);
-    if (!c->ssl) { snprintf(why, why_cap, "SSL_new failed"); tls_close(c); return -1; }
-    g_ssl.SSL_set_fd(c->ssl, fd);
-    g_ssl.SSL_ctrl(c->ssl, LSSL_SSL_CTRL_SET_TLSEXT_HOST, 0, (void *)host);
-    errno = 0;
-    if (g_ssl.SSL_connect(c->ssl) != 1) {
-        snprintf(why, why_cap, "TLS handshake with %s failed (errno %d)", host, errno);
-        slog("[auth] %s\n", why);
-        tls_close(c);
-        return -1;
-    }
-    return 0;
+    SSL_free(c->ssl);
+    SSL_CTX_free(c->ctx);
+    if (c->fd >= 0) close(c->fd);
+    *c = (struct tls_conn){ .fd = -1 };
 }
 
 static int tls_write_all(struct tls_conn *c, const uint8_t *buf, size_t len) {
     size_t sent = 0;
     while (sent < len) {
-        int n = g_ssl.SSL_write(c->ssl, buf + sent, (int)(len - sent));
+        int n = SSL_write(c->ssl, buf + sent, (int)(len - sent));
         if (n <= 0) return -1;
         sent += (size_t)n;
     }
@@ -200,7 +146,7 @@ static int tls_write_all(struct tls_conn *c, const uint8_t *buf, size_t len) {
 static int tls_read_exact(struct tls_conn *c, uint8_t *buf, size_t len) {
     size_t got = 0;
     while (got < len) {
-        int n = g_ssl.SSL_read(c->ssl, buf + got, (int)(len - got));
+        int n = SSL_read(c->ssl, buf + got, (int)(len - got));
         if (n <= 0) return -1;
         got += (size_t)n;
     }
@@ -483,7 +429,9 @@ static void *ra_worker(void *arg) {
 
     /* 2. Connect to wss://remote-auth-gateway.discord.gg/?v=2 */
     char why[160] = "";
-    if (tls_connect(&c, "remote-auth-gateway.discord.gg", "443", why, sizeof(why)) != 0) {
+    c = (struct tls_conn){ .fd = -1 };
+    if (stream_tls_open("auth", "remote-auth-gateway.discord.gg", 443, &c.fd, &c.ctx, &c.ssl) != 0) {
+        snprintf(why, sizeof(why), "can't connect to Discord, see the log for details");
         char msg[200];
         snprintf(msg, sizeof(msg), "Can't reach Discord Remote Auth: %s", why);
         set_err(msg);
@@ -516,7 +464,7 @@ static void *ra_worker(void *arg) {
     char hdr[4096];
     size_t hpos = 0;
     while (hpos + 1 < sizeof(hdr)) {
-        int n = g_ssl.SSL_read(c.ssl, hdr + hpos, 1);
+        int n = SSL_read(c.ssl, hdr + hpos, 1);
         if (n <= 0) { set_err("WebSocket handshake failed"); goto cleanup; }
         hpos++;
         hdr[hpos] = '\0';

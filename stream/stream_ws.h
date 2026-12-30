@@ -1,6 +1,7 @@
 #ifndef STREAM_WS_H
 #define STREAM_WS_H
 
+#include <openssl/base.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -12,6 +13,11 @@ typedef struct stream_ws stream_ws_t;
 #define WS_OP_CLOSE  0x8
 #define WS_OP_PING   0x9
 #define WS_OP_PONG   0xA
+
+/* Open a TLS connection and check the server's certificate and name. tag goes
+ * in the log. Returns 0, or -1 on error. */
+int stream_tls_open(const char *tag, const char *host, uint16_t port,
+                    int *out_fd, SSL_CTX **out_ctx, SSL **out_ssl);
 
 /* Connect to wss://host:port/path. Returns NULL on error. */
 stream_ws_t *stream_ws_connect(const char *host, uint16_t port, const char *path);

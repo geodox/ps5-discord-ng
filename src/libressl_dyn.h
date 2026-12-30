@@ -1,5 +1,5 @@
 /* Dynamic loader for PS5's built-in /system/common/lib/libSceLibreSsl3.sprx.
- * Provides TLS client, RSA-2048 OAEP-SHA256, AES-256-GCM, SHA-256, and RAND_bytes
+ * Provides RSA-2048 OAEP-SHA256, AES-256-GCM, SHA-256, and RAND_bytes
  * with zero static crypto bloat.
  */
 #ifndef LIBRESSL_DYN_H
@@ -14,7 +14,6 @@
 #define LSSL_EVP_PKEY_CTRL_RSA_PADDING 0x1001
 #define LSSL_EVP_PKEY_CTRL_RSA_MGF1_MD 0x1005
 #define LSSL_EVP_PKEY_CTRL_RSA_OAEP_MD 0x1009
-#define LSSL_SSL_CTRL_SET_TLSEXT_HOST  55
 #define LSSL_EVP_CTRL_GCM_SET_IVLEN    0x9
 #define LSSL_EVP_CTRL_GCM_GET_TAG      0x10
 #define LSSL_EVP_CTRL_GCM_SET_TAG      0x11
@@ -22,19 +21,6 @@
 struct libressl_api {
     int loaded;
     int mod_handle;
-
-    /* TLS */
-    const void *(*TLS_client_method)(void);
-    void *(*SSL_CTX_new)(const void *method);
-    void  (*SSL_CTX_free)(void *ctx);
-    void *(*SSL_new)(void *ctx);
-    void  (*SSL_free)(void *ssl);
-    int   (*SSL_set_fd)(void *ssl, int fd);
-    long  (*SSL_ctrl)(void *ssl, int cmd, long larg, void *parg);
-    int   (*SSL_connect)(void *ssl);
-    int   (*SSL_read)(void *ssl, void *buf, int num);
-    int   (*SSL_write)(void *ssl, const void *buf, int num);
-    int   (*SSL_pending)(const void *ssl);
 
     /* RSA + EVP_PKEY */
     void *(*RSA_new)(void);

@@ -134,8 +134,21 @@ static void b64_encode_16(const uint8_t in[16], char out[25]) {
 }
 
 /* TCP connect + TLS handshake to host:port. Logs failures with `tag`. */
-static int tls_open(const char *tag, const char *host, uint16_t port,
+#define CA_LIST "/system/common/cert/CA_LIST.cer"
+
+static pthread_once_t g_ca_once = PTHREAD_ONCE_INIT;
+static X509_STORE *g_ca_store;
+
+/* The console's own list of trusted certificate authorities. */
+static void load_ca_store(void) {
+    g_ca_store = X509_STORE_new();
+    if (!g_ca_store || !X509_STORE_load_locations(g_ca_store, CA_LIST, NULL))
+        slog("[tls] can't load %s, connections will fail\n", CA_LIST);
+}
+
+int stream_tls_open(const char *tag, const char *host, uint16_t port,
                     int *out_fd, SSL_CTX **out_ctx, SSL **out_ssl) {
+    pthread_once(&g_ca_once, load_ca_store);
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET;
@@ -172,15 +185,20 @@ static int tls_open(const char *tag, const char *host, uint16_t port,
 
     SSL_CTX *ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) { close(fd); return -1; }
-    SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, NULL);
+    SSL_CTX_set1_verify_cert_store(ctx, g_ca_store);
 
     SSL *ssl = SSL_new(ctx);
     if (!ssl) { SSL_CTX_free(ctx); close(fd); return -1; }
     SSL_set_tlsext_host_name(ssl, host);
+    SSL_set1_host(ssl, host);
+    /* Consoles kept offline often have a wrong clock. */
+    X509_VERIFY_PARAM_set_flags(SSL_get0_param(ssl), X509_V_FLAG_NO_CHECK_TIME);
     SSL_set_fd(ssl, fd);
 
     if (SSL_connect(ssl) != 1) {
-        slog("[%s] SSL_connect(%s) failed\n", tag, host);
+        slog("[%s] SSL_connect(%s) failed (certificate: %s)\n", tag, host,
+             X509_verify_cert_error_string(SSL_get_verify_result(ssl)));
         SSL_free(ssl);
         SSL_CTX_free(ctx);
         close(fd);
@@ -196,7 +214,7 @@ stream_ws_t *stream_ws_connect(const char *host, uint16_t port, const char *path
     int fd;
     SSL_CTX *ctx;
     SSL *ssl;
-    if (tls_open("ws", host, port, &fd, &ctx, &ssl) != 0) return NULL;
+    if (stream_tls_open("ws", host, port, &fd, &ctx, &ssl) != 0) return NULL;
 
     uint8_t nonce[16];
     RAND_bytes(nonce, sizeof(nonce));
@@ -476,7 +494,7 @@ static int https_exchange(const char *host, const char *method, const char *path
     int fd;
     SSL_CTX *ctx;
     SSL *ssl;
-    if (tls_open("https", host, 443, &fd, &ctx, &ssl) != 0) return -1;
+    if (stream_tls_open("https", host, 443, &fd, &ctx, &ssl) != 0) return -1;
 
     size_t blen = body ? strlen(body) : 0;
     /* The web client User-Agent unless the caller's headers bring their own. */
@@ -562,7 +580,7 @@ int stream_https_put_file(const char *host, const char *path, int file_fd, uint6
     int fd, status = -1;
     SSL_CTX *ctx;
     SSL *ssl;
-    if (tls_open("upload", host, 443, &fd, &ctx, &ssl) != 0) return -1;
+    if (stream_tls_open("upload", host, 443, &fd, &ctx, &ssl) != 0) return -1;
 
     char *buf = malloc(cap);
     int len = buf ? snprintf(buf, cap,

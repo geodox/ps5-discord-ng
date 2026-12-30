@@ -49,18 +49,6 @@ int libressl_init(void) {
     int (*fn_SSL_library_init)(void) = (int (*)(void))kernel_dynlib_resolve(me, (uint32_t)h, "8Ad6pf9G7cY");
     if (fn_SSL_library_init) fn_SSL_library_init();
 
-    RESOLVE_NID(TLS_client_method,     "R3LE7Aiw2io");
-    RESOLVE_NID(SSL_CTX_new,           "lhgt7StD7RM");
-    RESOLVE_NID(SSL_CTX_free,          "rCPCMV9J+kw");
-    RESOLVE_NID(SSL_new,               "D8Br9BnZoqo");
-    RESOLVE_NID(SSL_free,              "gOmQbOkqJBE");
-    RESOLVE_NID(SSL_set_fd,            "VLvKI1JQntk");
-    RESOLVE_NID(SSL_ctrl,              "iGuym9i4NcU");
-    RESOLVE_NID(SSL_connect,           "i9AvJK-l5Jk");
-    RESOLVE_NID(SSL_read,              "lg5Z+eVXA-A");
-    RESOLVE_NID(SSL_write,             "RG8VRsQoTls");
-    RESOLVE_NID(SSL_pending,           "JlVFd422fsQ");
-
     RESOLVE_NID(RSA_new,               "kADEz2eAE7c");
     RESOLVE_NID(RSA_free,              "5zpup0URQoc");
     RESOLVE_NID(BN_new,                "NDsTaWhoVQI");
