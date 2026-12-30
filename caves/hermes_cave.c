@@ -57,7 +57,7 @@ struct hermes_ctx {
     uint8_t url_str[24];         /* 0x0b8: libc++ SSO string "dng" */
 
     /* Dynamic patch handshake + positive/negative sourceHash cache */
-    uint64_t req_status;         /* 0x0d0: 0=idle, 1=pending, 2=ac_ready, 3=skip, 4=ac_pre_only, 5=ov_ready */
+    uint64_t req_status;         /* 0x0d0: 0=idle, 1=pending, 2=ac_ready, 3=skip, 4=ac_pre_only, 5=ov_ready, 7=claimed */
     uint64_t req_src_ptr;        /* 0x0d8 */
     uint64_t req_src_sz;         /* 0x0e0 */
     uint64_t dyn_built;          /* 0x0e8: 1 if ac_dst holds patched NPXS40036 */
@@ -118,6 +118,16 @@ static inline int hash_eq(const uint8_t *a, const volatile uint8_t *b) {
     return 1;
 }
 
+/* Apps load at the same time on several threads when ShellUI starts, and only one
+ * bundle can be inspected at once. Waits up to ~2s for its turn. */
+static inline int claim_request(void) {
+    for (uint32_t spin = 0; spin < 250000000u; spin++) {
+        if (g_ctx.req_status == 0 && __sync_bool_compare_and_swap(&g_ctx.req_status, 0, 7)) return 1;
+        __builtin_ia32_pause();
+    }
+    return 0;
+}
+
 __attribute__((visibility("default")))
 void *hook_eval_js(void *sret, void *rt, const void *buf_holder, const void *url) {
     g_ctx.cnt_entered++;
@@ -163,7 +173,7 @@ void *hook_eval_js(void *sret, void *rt, const void *buf_holder, const void *url
                     }
 
                     /* 3. Cache miss: ask resident ps5-discord-ng watcher to inspect & patch */
-                    if (g_ctx.req_status == 0) {
+                    if (claim_request()) {
                         g_ctx.req_src_ptr = (uint64_t)(uintptr_t)data;
                         g_ctx.req_src_sz  = (uint64_t)sz;
                         __sync_synchronize();
