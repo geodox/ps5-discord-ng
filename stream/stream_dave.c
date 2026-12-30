@@ -19,6 +19,8 @@ struct stream_dave {
     DAVESessionHandle sess;
     DAVEEncryptorHandle enc;
     DAVEKeyRatchetHandle ratchet;
+    DAVEDecryptorHandle dec; /* NULL unless watching */
+    char watched_user_id[64];
 
     uint16_t protocol_version;
     uint16_t active_version;
@@ -63,7 +65,19 @@ static int pending_take(stream_dave_t *d, uint16_t id, uint16_t *out_ver) {
     return 0;
 }
 
-static void update_encryptor_ratchet_locked(stream_dave_t *d, uint16_t ver) {
+static void update_decryptor_locked(stream_dave_t *d, uint16_t ver) {
+    if (!d->dec) return;
+    daveDecryptorTransitionToPassthroughMode(d->dec, ver == 0);
+    if (ver == 0) return;
+    DAVEKeyRatchetHandle keys = daveSessionGetKeyRatchet(d->sess, d->watched_user_id);
+    slog("[dave] decryptor keys %s\n", keys ? "set" : "MISSING");
+    if (!keys) return;
+    daveDecryptorTransitionToKeyRatchet(d->dec, keys);
+    daveKeyRatchetDestroy(keys);
+}
+
+static void update_ratchets_locked(stream_dave_t *d, uint16_t ver) {
+    update_decryptor_locked(d, ver);
     if (ver == 0) {
         daveEncryptorSetPassthroughMode(d->enc, true);
         d->active_version = 0;
@@ -104,6 +118,7 @@ void stream_dave_destroy(stream_dave_t *d) {
     if (!d) return;
     pthread_mutex_lock(&d->mtx);
     if (d->enc) daveEncryptorDestroy(d->enc);
+    if (d->dec) daveDecryptorDestroy(d->dec);
     if (d->ratchet) daveKeyRatchetDestroy(d->ratchet);
     if (d->sess) daveSessionDestroy(d->sess);
     d->enc = NULL;
@@ -240,7 +255,7 @@ void stream_dave_on_commit(stream_dave_t *d, const uint8_t *data, size_t len,
     } else {
         slog("[dave] commit OK (tid=%u)\n", (unsigned)tid);
         if (tid == 0) {
-            update_encryptor_ratchet_locked(d, d->protocol_version);
+            update_ratchets_locked(d, d->protocol_version);
         } else {
             pending_set(d, tid, d->protocol_version);
             *out_send_ready = 1;
@@ -268,7 +283,7 @@ void stream_dave_on_welcome(stream_dave_t *d, const uint8_t *data, size_t len,
     } else {
         slog("[dave] welcome OK (tid=%u)\n", (unsigned)tid);
         if (tid == 0) {
-            update_encryptor_ratchet_locked(d, d->protocol_version);
+            update_ratchets_locked(d, d->protocol_version);
         } else {
             pending_set(d, tid, d->protocol_version);
             *out_send_ready = 1;
@@ -291,7 +306,7 @@ int stream_dave_prepare_transition(stream_dave_t *d, uint16_t transition_id, uin
         uint16_t ver = protocol_version;
         pending_take(d, 0, &ver);
         d->protocol_version = ver;
-        update_encryptor_ratchet_locked(d, ver);
+        update_ratchets_locked(d, ver);
     } else {
         send_ready = 1;
     }
@@ -306,7 +321,7 @@ void stream_dave_execute_transition(stream_dave_t *d, uint16_t transition_id) {
     if (pending_take(d, transition_id, &ver)) {
         slog("[dave] execute_transition(tid=%u -> v%u)\n", (unsigned)transition_id, (unsigned)ver);
         d->protocol_version = ver;
-        update_encryptor_ratchet_locked(d, ver);
+        update_ratchets_locked(d, ver);
     } else {
         slog("[dave] execute_transition(tid=%u) not pending\n", (unsigned)transition_id);
     }
@@ -338,6 +353,23 @@ int stream_dave_encrypt(stream_dave_t *d, int is_video, uint32_t ssrc,
                                                       out, out_cap, out_len);
     pthread_mutex_unlock(&d->mtx);
     return (rc == DAVE_ENCRYPTOR_RESULT_CODE_SUCCESS) ? 0 : -(int)rc;
+}
+
+void stream_dave_watch(stream_dave_t *d, const char *user_id) {
+    pthread_mutex_lock(&d->mtx);
+    snprintf(d->watched_user_id, sizeof(d->watched_user_id), "%s", user_id);
+    d->dec = daveDecryptorCreate();
+    daveDecryptorTransitionToPassthroughMode(d->dec, true);
+    pthread_mutex_unlock(&d->mtx);
+}
+
+int stream_dave_decrypt(stream_dave_t *d, int is_video, const uint8_t *in, size_t in_len,
+                        uint8_t *out, size_t out_cap, size_t *out_len) {
+    DAVEMediaType type = is_video ? DAVE_MEDIA_TYPE_VIDEO : DAVE_MEDIA_TYPE_AUDIO;
+    pthread_mutex_lock(&d->mtx);
+    DAVEDecryptorResultCode rc = daveDecryptorDecrypt(d->dec, type, in, in_len, out, out_cap, out_len);
+    pthread_mutex_unlock(&d->mtx);
+    return rc == DAVE_DECRYPTOR_RESULT_CODE_SUCCESS ? 0 : -1 - (int)rc;
 }
 
 uint16_t stream_dave_active_version(stream_dave_t *d) {

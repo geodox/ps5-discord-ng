@@ -50,6 +50,23 @@ int stream_rtp_send_opus(stream_rtp_t *r, const uint8_t *opus, size_t len, uint3
  */
 int stream_rtp_poll_rtcp(stream_rtp_t *r);
 
+/* One received RTP packet, decrypted and without header extensions. */
+typedef struct {
+    uint8_t  pt;
+    int      marker;
+    uint16_t seq;
+    uint32_t ts, ssrc;
+    uint8_t  payload[1500];
+    size_t   len;
+} stream_rtp_packet_t;
+
+/* Takes the next waiting RTP packet, skipping RTCP. Returns 1, or 0 if there is none. */
+int stream_rtp_recv(stream_rtp_t *r, stream_rtp_packet_t *out);
+
+/* Ask a sender for lost packets (RFC 4585 generic NACK) or a keyframe (PLI). */
+int stream_rtp_send_nack(stream_rtp_t *r, uint32_t media_ssrc, const uint16_t *seqs, size_t count);
+int stream_rtp_send_pli(stream_rtp_t *r, uint32_t media_ssrc);
+
 /* Snapshot and clear per-interval RTP/RTCP/RTX counters (video thread only). */
 void stream_rtp_take_stats(stream_rtp_t *r, stream_rtp_stats_t *out);
 

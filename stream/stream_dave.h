@@ -63,6 +63,13 @@ int stream_dave_encrypt(stream_dave_t *d, int is_video, uint32_t ssrc,
                         const uint8_t *in, size_t in_len,
                         uint8_t *out, size_t out_cap, size_t *out_len);
 
+/* The user whose frames stream_dave_decrypt is for. Call before stream_dave_init. */
+void stream_dave_watch(stream_dave_t *d, const char *user_id);
+
+/* Returns 0 on success. */
+int stream_dave_decrypt(stream_dave_t *d, int is_video, const uint8_t *in, size_t in_len,
+                        uint8_t *out, size_t out_cap, size_t *out_len);
+
 /* Current protocol version (0 = passthrough, 1 = DAVE E2EE active). */
 uint16_t stream_dave_active_version(stream_dave_t *d);
 

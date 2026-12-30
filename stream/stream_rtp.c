@@ -106,6 +106,7 @@ stream_rtp_t *stream_rtp_open(const char *ip, uint16_t port,
 
     int sndbuf = 2 * 1024 * 1024;
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sndbuf, sizeof(sndbuf));
 
     stream_rtp_t *r = calloc(1, sizeof(*r));
     if (!r) { close(fd); return NULL; }
@@ -571,4 +572,85 @@ void stream_rtp_take_stats(stream_rtp_t *r, stream_rtp_stats_t *out) {
     if (!r || !out) return;
     *out = r->stats;
     memset(&r->stats, 0, sizeof(r->stats));
+}
+
+/* aead_aes256_gcm_rtpsize RTP. A header extension's own header is part of the
+ * AAD, but its contents are encrypted together with the payload. */
+static int rtp_decrypt(stream_rtp_t *r, const uint8_t *in, size_t len, stream_rtp_packet_t *out) {
+    size_t header = 12 + 4u * (in[0] & 0x0fu), extension = 0, plain = 0;
+    if (in[0] & 0x10) {
+        if (len < header + 4) return 0;
+        extension = 4u * ((size_t)in[header + 2] << 8 | in[header + 3]);
+        header += 4;
+    }
+    if (len < header + 16 + 4) return 0;
+    uint8_t nonce[12] = {0};
+    memcpy(nonce, in + len - 4, 4);
+    pthread_mutex_lock(&r->tx_mtx);
+    int ok = r->has_key && EVP_AEAD_CTX_open(&r->aead, out->payload, &plain, sizeof(out->payload), nonce, sizeof(nonce),
+                                             in + header, len - header - 4, in, header);
+    pthread_mutex_unlock(&r->tx_mtx);
+    if (!ok || plain < extension) return 0;
+    if ((in[0] & 0x20) && plain > extension) {
+        uint8_t padding = out->payload[plain - 1];
+        if (padding > plain - extension) return 0;
+        plain -= padding;
+    }
+    out->len = plain - extension;
+    memmove(out->payload, out->payload + extension, out->len);
+    out->pt = in[1] & 0x7f;
+    out->marker = in[1] >> 7;
+    out->seq = (uint16_t)(in[2] << 8 | in[3]);
+    out->ts = get_be32(in + 4);
+    out->ssrc = get_be32(in + 8);
+    return 1;
+}
+
+int stream_rtp_recv(stream_rtp_t *r, stream_rtp_packet_t *out) {
+    uint8_t raw[1500];
+    ssize_t n;
+    while ((n = recv(r->fd, raw, sizeof(raw), MSG_DONTWAIT)) > 0) {
+        int rtcp = n >= 2 && raw[1] >= 200 && raw[1] <= 206;
+        if (n >= 12 && (raw[0] >> 6) == 2 && !rtcp && rtp_decrypt(r, raw, (size_t)n, out)) return 1;
+    }
+    return 0;
+}
+
+/* body follows the 8-byte header and starts with the SSRC the message is about. */
+static int rtcp_send(stream_rtp_t *r, uint8_t fmt, uint8_t pt, const uint8_t *body, size_t len) {
+    uint8_t pkt[8 + 512 + 16 + 4], nonce[12] = {0};
+    size_t sealed = 0;
+    if (len > 512) return -1;
+    pkt[0] = (uint8_t)(0x80 | fmt);
+    pkt[1] = pt;
+    put_be16(pkt + 2, (uint16_t)((8 + len) / 4 - 1));
+    put_be32(pkt + 4, r->audio_ssrc);
+    pthread_mutex_lock(&r->tx_mtx);
+    put_be32(nonce, ++r->nonce_counter);
+    int ok = r->has_key && EVP_AEAD_CTX_seal(&r->aead, pkt + 8, &sealed, sizeof(pkt) - 8 - 4, nonce, sizeof(nonce), body, len, pkt, 8);
+    if (ok) {
+        memcpy(pkt + 8 + sealed, nonce, 4);
+        ok = send(r->fd, pkt, 8 + sealed + 4, 0) > 0;
+    }
+    pthread_mutex_unlock(&r->tx_mtx);
+    return ok ? 0 : -1;
+}
+
+int stream_rtp_send_nack(stream_rtp_t *r, uint32_t media_ssrc, const uint16_t *seqs, size_t count) {
+    uint8_t body[512];
+    size_t len = 4;
+    put_be32(body, media_ssrc);
+    for (size_t i = 0; i < count && len + 4 <= sizeof(body); len += 4) {
+        uint16_t first = seqs[i++], mask = 0;
+        for (; i < count && (uint16_t)(seqs[i] - first - 1) < 16; i++) mask |= (uint16_t)(1u << (uint16_t)(seqs[i] - first - 1));
+        put_be16(body + len, first);
+        put_be16(body + len + 2, mask);
+    }
+    return rtcp_send(r, 1, 205, body, len);
+}
+
+int stream_rtp_send_pli(stream_rtp_t *r, uint32_t media_ssrc) {
+    uint8_t body[4];
+    put_be32(body, media_ssrc);
+    return rtcp_send(r, 1, 206, body, sizeof(body));
 }
