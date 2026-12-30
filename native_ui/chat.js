@@ -20,6 +20,8 @@
   const NEAR_TOP = 3;
   const GIFS_PER_ROW = 4;
   const UPLOAD_POLL_MS = 500;
+  const STREAMS_POLL_MS = 3000;
+  const WATCH_POLL_MS = 1000;
   const REACTIONS = ['\ud83d\udc4d', '\u2764\ufe0f', '\ud83d\ude02', '\ud83d\ude2e', '\ud83d\ude22', '\ud83d\udd25', '\ud83d\udc40', '\ud83c\udf89'];
 
   function request(path, options) {
@@ -49,6 +51,16 @@
 
   function stopSound(problem) {
     setSound({source: '', state: 'idle', problem: problem || ''});
+  }
+
+  /* Streams that can be watched, for useStreams below. */
+  const live = {streams: [], listeners: new Set(), timer: null};
+
+  function updateStreams() {
+    request('streams').then((j) => {
+      live.streams = j.streams;
+      live.listeners.forEach((l) => l(j.streams));
+    }, () => {});
   }
 
   function playSound(media) {
@@ -147,6 +159,8 @@
       dark: {backgroundColor: '#000'},
       fullScreen: {width: 1920, height: 1080},
       hidden: {position: 'absolute', width: 1, height: 1, opacity: 0},
+      memberRow: {flexDirection: 'row', width: '100%', height: '100%'},
+      memberButton: {width: 104, alignItems: 'center', justifyContent: 'center'},
       viewerNote: {position: 'absolute', bottom: 64, width: 1920, alignItems: 'center'},
       card: {padding: 16, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.1)'},
       dim: {backgroundColor: 'rgba(0,0,0,0.7)'},
@@ -792,24 +806,101 @@
       ]});
     }
 
+    /* Icon button with a caption for the Voice Chat panel. */
+    function IconButton(props) {
+      const button = R.useRef(null);
+      const [target, setTarget] = R.useState(null);
+      R.useEffect(() => setTarget(RN.findNodeHandle(button.current)), []);
+      return h(CTA.Tooltip, {
+        allowFontScaling: true,
+        tooltip: {target, text: props.label, mode: 'dark', tooltipPosition: 'bottom', horizontalCollision: 'fit'},
+        children: h(CTA.CTAButton, {
+          ref: button, icon: props.icon, accessibilityLabel: props.label, testID: props.testID, onPress: props.onPress,
+        }),
+      });
+    }
+
+    /* Someone's stream, full screen. Watching lasts as long as this is shown. */
+    function StreamViewer(props) {
+      const [watch, setWatch] = R.useState({state: 'asking', problem: ''});
+      const [source, setSource] = R.useState('');
+      R.useEffect(() => {
+        let alive = true;
+        let timer = null;
+        const update = (w) => {
+          if (!alive) return;
+          setWatch(w);
+          if (w.state === 'live') setSource((s) => s || API + 'live/index.m3u8?t=' + Date.now());
+          if (w.state !== 'error') timer = setTimeout(() => request('watch').then(update, fail), WATCH_POLL_MS);
+        };
+        const fail = (e) => update({state: 'error', problem: errorText(e)});
+        postJson('watch', {key: props.stream.key}).then(update, fail);
+        return () => {
+          alive = false;
+          clearTimeout(timer);
+          postJson('unwatch', {}).catch(() => {});
+        };
+      }, []);
+      const status = {
+        asking: 'Asking Discord for the stream\u2026',
+        connecting: 'Connecting\u2026',
+        buffering: 'Waiting for the picture\u2026',
+        error: watch.problem,
+      }[watch.state];
+      const fail = (e) => setWatch({state: 'error', problem: 'Can\'t play this stream. ' + JSON.stringify(e || {}).slice(0, 200)});
+      return h(Overlay, {name: 'dng-stream', style: S.dark, onClose: props.onClose, children: h(RN.View, {
+        focusable: true, style: S.fullScreen, accessibilityLabel: props.stream.name + '\'s stream',
+        children: [
+          source !== '' && watch.state !== 'error' && h(RN.VideoPS, {
+            style: S.fullScreen, source: {source, coreResourceType: 'fullHD', autoLoad: true},
+            resizeMode: 'contain', paused: false, rate: 1, volume: 1, muted: false, onError: fail,
+          }, 'video'),
+          status && h(RN.View, {style: S.viewerNote, children: text(status, null, 3)}, 'note'),
+        ],
+      })});
+    }
+
+    /* Who is live in the call, asked for while something shows it. */
+    function useStreams() {
+      const [streams, setStreams] = R.useState(live.streams);
+      R.useEffect(() => {
+        live.listeners.add(setStreams);
+        if (live.listeners.size === 1) {
+          updateStreams();
+          live.timer = setInterval(updateStreams, STREAMS_POLL_MS);
+        }
+        return () => {
+          live.listeners.delete(setStreams);
+          if (!live.listeners.size) clearInterval(live.timer);
+        };
+      }, []);
+      return streams;
+    }
+
+    /* Someone's row in the call, with a button to watch them while they are
+     * live. */
+    function MemberTile({Original, tile, tileRef}) {
+      const member = tile.discordMember || {};
+      const stream = useStreams().find((s) => s.user_id === member.discordUserId);
+      const [watching, setWatching] = R.useState(null);
+      return h(RN.View, {style: S.memberRow, children: [
+        h(RN.View, {style: S.fill, children: h(Original, Object.assign({}, tile, {ref: tileRef}))}, 'tile'),
+        stream && h(RN.View, {style: S.memberButton, children: h(IconButton, {
+          icon: 'control_play', label: 'Watch ' + (member.discordUserName || stream.name), testID: 'dng-watch', onPress: () => setWatching(stream),
+        })}, 'button'),
+        watching && h(StreamViewer, {stream: watching, onClose: () => setWatching(null)}, 'viewer'),
+      ]});
+    }
+
     /* Button in the Voice Chat panel. Opens the chat of the current call in a
      * window over it. */
     function PanelButton(props) {
       const {page, open, back} = useViews();
-      const button = R.useRef(null);
-      const [target, setTarget] = R.useState(null);
-      R.useEffect(() => setTarget(RN.findNodeHandle(button.current)), []);
       const press = () => fetch(STATUS).then((r) => r.json()).then((s) => (
         s.in_voice ? viewFor(s.guild_id, s.channel_id) : {name: 'servers'}
       )).catch(() => ({name: 'servers'})).then(open);
       return h(RN.View, {style: props.style, children: [
-        h(CTA.Tooltip, {
-          allowFontScaling: true,
-          tooltip: {target, text: 'Text chat', mode: 'dark', tooltipPosition: 'bottom', horizontalCollision: 'fit'},
-          children: h(CTA.CTAButton, {
-            ref: button, icon: 'messages', accessibilityLabel: 'Text chat', testID: 'dng-text-chat', onPress: press,
-          }),
-        }, 'button'),
+        h(IconButton, {icon: 'messages', label: 'Text chat', testID: 'dng-text-chat', onPress: press}, 'button'),
         page && h(RN.Modal, {visible: true, ignoreParentTransform: true, onRequestClose: back, children: h(RN.View, {
           style: [S.overlay, S.dim], children: h(RN.View, {style: S.window, children: page}),
         })}, 'window'),
@@ -842,6 +933,7 @@
       fitButtons,
       wrap: (Original) => Object.assign((screen) => h(InfoScreen, {Original, screen}), {navigationOptions: Original.navigationOptions}),
       PanelButton: CTA ? PanelButton : () => null,
+      MemberTile: CTA && RN.VideoPS ? MemberTile : null,
     };
   }
 
@@ -885,6 +977,24 @@
     return true;
   }
 
+  /* Sony reads the tile through its module each time it draws one, so replacing
+   * it there is enough. */
+  function hookMembers(req) {
+    const tiles = findExport(req, (e) => e.DiscordMemberTile);
+    const R = findExport(req, (e) => typeof e.forwardRef === 'function' && typeof e.createElement === 'function');
+    if (!tiles || !R) return false;
+    const Original = tiles.DiscordMemberTile;
+    const owner = findExport(req, (e) => e.default === Original);
+    if (!owner) return true;
+    owner.default = R.forwardRef((tile, tileRef) => {
+      const built = getChat(req);
+      return built && built.MemberTile
+        ? R.createElement(built.MemberTile, {Original, tile, tileRef})
+        : R.createElement(Original, Object.assign({}, tile, {ref: tileRef}));
+    });
+    return true;
+  }
+
   onRequire((req) => {
     globalThis.__dngTextChat = (props) => {
       const built = getChat(req);
@@ -895,5 +1005,6 @@
       if (built) built.fitButtons(buttons);
     };
     hookWhenLoaded(() => hookCards(req));
+    hookWhenLoaded(() => hookMembers(req));
   });
 })();
