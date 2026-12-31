@@ -1211,6 +1211,12 @@ static void *main_gw_thread(void *arg) {
     bool can_resume = false;
     uint64_t backoff_ms = 1000;
 
+    /* Play time shown in Rich Presence. Kept outside the connection loop so a
+     * gateway reconnect doesn't restart the counter. */
+    std::string timer_tid;
+    int64_t game_start_ms = 0;
+    uint64_t game_lost_at = 0;    /* when the game was last seen to disappear, 0 = running */
+
     while (!g_quit.load()) {
         bool resuming = can_resume && !g_session_id.empty();
         const char *host = resuming && !resume_host.empty() ? resume_host.c_str() : "gateway.discord.gg";
@@ -1237,8 +1243,7 @@ static void *main_gw_thread(void *arg) {
         int sent_identify = 0;
         int got_ready = 0;
         bool hb_acked = true;
-        std::string cur_game_tid = "\x01";
-        int64_t game_start_ms = 0;
+        std::string cur_game_tid = "\x01"; /* forces a presence update on every new connection */
         uint16_t gw_close = 0;
         uint64_t retry_ms = 0;        /* set by INVALID_SESSION: wait before reconnecting */
 
@@ -1272,8 +1277,18 @@ static void *main_gw_thread(void *arg) {
                 }
                 g_game_app.store(gapp);
                 int icon_ready = g_pres_dirty.exchange(0);
+                if (!gtid[0]) {
+                    if (!game_lost_at) game_lost_at = t;
+                } else {
+                    /* Restart the counter for a different game, or for the same one after
+                     * more than a minute away. A single missed detection doesn't count. */
+                    if (timer_tid != gtid || (game_lost_at && t - game_lost_at > 60000)) {
+                        timer_tid = gtid;
+                        game_start_ms = stream_ws_utc_now_ms();
+                    }
+                    game_lost_at = 0;
+                }
                 if (cur_game_tid != gtid || icon_ready) {
-                    if (cur_game_tid != gtid) game_start_ms = stream_ws_utc_now_ms();
                     cur_game_tid = gtid;
                     g_no_game.store(gtid[0] == 0);
                     pthread_mutex_lock(&g_mtx);
